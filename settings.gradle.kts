@@ -2,7 +2,7 @@
 // The only place that decides WHICH projects exist and WHERE versions/repositories come from.
 
 pluginManagement {
-    // Convention plugins (one artifact per JVM line, see build-logic/).
+    // Convention plugins (one artifact per platform version, see build-logic/).
     includeBuild("build-logic")
     repositories {
         // PRODUCTION: replace both with the Artifactory virtual repo for Gradle plugins.
@@ -19,7 +19,7 @@ dependencyResolutionManagement {
         mavenCentral()
     }
     versionCatalogs {
-        // One catalog per JVM line + one for shared/ modules (section 9).
+        // One catalog per platform version + one for shared/ libraries (section 9).
         create("jvmV1Libs") { from(files("gradle/jvm-v1.versions.toml")) }
         create("jvmV2Libs") { from(files("gradle/jvm-v2.versions.toml")) }
         create("sharedLibs") { from(files("gradle/shared.versions.toml")) }
@@ -76,7 +76,7 @@ moduleRoots.forEach { root ->
         }
         ?.sortedBy { it.name }
         ?.forEach { dir ->
-            // Module names must be unique across lines: they are the artifactId,
+            // Module names must be unique across platform versions: they are the artifactId,
             // the tag (<module>@<semver>) and the maintenance-branch component (section 10).
             seen.put(dir.name, root)?.let { other ->
                 throw GradleException("Module name '${dir.name}' exists in both '$other' and '$root'. Names must be unique.")
@@ -86,7 +86,7 @@ moduleRoots.forEach { root ->
 }
 
 // ---------------------------------------------------------------------------
-// Guard: every function module MUST apply the convention plugin of its line.
+// Guard: every function module MUST apply the convention plugin of its platform version.
 // gradle.lifecycle.afterProject is Isolated-Projects-safe: it only touches the
 // project it is called for.
 // ---------------------------------------------------------------------------

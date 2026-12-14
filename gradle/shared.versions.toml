@@ -1,14 +1,10 @@
-# shared/ modules. Compiled with --release 21 so BOTH lines can consume them.
-# Keep this catalog small: only what shared code needs, and nothing that differs by line.
+# shared/ libraries. Compiled with --release 21 so BOTH platform versions can consume them.
+# Keep this catalog small: only what shared code needs, and nothing that differs by platform version.
 [versions]
 jdk = "21"
-errorprone = "2.54.0"
-errorprone-gradle-plugin = "5.2.0"
 junit = "5.14.5"
 
 [libraries]
-errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
-errorprone-gradle-plugin = { module = "net.ltgt.gradle:gradle-errorprone-plugin", version.ref = "errorprone-gradle-plugin" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }

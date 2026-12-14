@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class HandlerTest {
   @Test
   void runsOnTheLineJdk() {
-    assertEquals(21, Runtime.version().feature(), "test JVM must be the line toolchain");
+    assertEquals(21, Runtime.version().feature(), "test JVM must be the platform version's toolchain");
     assertTrue(Handler.handle("x").contains("module-a"));
     assertTrue(AuditHandler.handle("e").contains("module-a"));
   }

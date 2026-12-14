@@ -14,8 +14,12 @@ import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.withType
 
-/** The JVM lines this monorepo supports. Adding jvm-v3 = one enum entry + one convention project. */
-enum class JvmLine(val dir: String, val catalog: String) {
+/**
+ * The platform versions this monorepo supports. The folder name (functions/jvm-v1, functions/jvm-v2)
+ * only identifies a module's platform version; it decides which platform plugin and JDK apply.
+ * Adding jvm-v3 = one enum entry + one convention project. SHARED is the shared/ included build.
+ */
+enum class PlatformVersion(val dir: String, val catalog: String) {
     V1("jvm-v1", "jvmV1Libs"),
     V2("jvm-v2", "jvmV2Libs"),
     SHARED("shared", "sharedLibs");
@@ -28,21 +32,21 @@ enum class JvmLine(val dir: String, val catalog: String) {
 const val SHARED_GROUP = "monorepo.shared"
 
 /**
- * Applies everything that is the same for every line, parameterised by line.
+ * Applies everything that is the same for every platform version, parameterised by version.
  * Called from the precompiled script plugins company.function.jvm-v1 / -v2 / company.shared-library.
  */
-fun Project.configureJvmLine(line: JvmLine) {
-    // 1. Location guard: a module can only use its own line's plugin; a shared library only lives
+fun Project.configurePlatformVersion(platform: PlatformVersion) {
+    // 1. Location guard: a module can only use its own platform version's plugin; a shared library only lives
     //    in the shared/ included build.
-    if (line == JvmLine.SHARED) {
+    if (platform == PlatformVersion.SHARED) {
         if (isolated.rootProject.name != "shared" || path == ":") {
             throw GradleException("$path applies company.shared-library but is not a library of the shared/ included build")
         }
-    } else if (!path.startsWith(line.pathPrefix)) {
-        throw GradleException("$path applies the ${line.dir} convention but is not under ${line.pathPrefix}")
+    } else if (!path.startsWith(platform.pathPrefix)) {
+        throw GradleException("$path applies the ${platform.dir} convention but is not under ${platform.pathPrefix}")
     }
 
-    val catalog = extensions.getByType<VersionCatalogsExtension>().named(line.catalog)
+    val catalog = extensions.getByType<VersionCatalogsExtension>().named(platform.catalog)
     val jdk = catalog.findVersion("jdk").orElseThrow().requiredVersion.toInt()
 
     // 2. Toolchain: compile, test and javadoc all use this JDK, independent of the daemon JVM.
@@ -51,27 +55,22 @@ fun Project.configureJvmLine(line: JvmLine) {
     // 3. --release pins the language level AND the platform API (source/target do not check APIs).
     tasks.withType<JavaCompile>().configureEach { options.release.set(jdk) }
 
-    // 4. Error Prone version is a per-line catalog entry (plugin is applied by the corporate plugin).
-    configurations.matching { it.name == "errorprone" }.configureEach {
-        dependencies.add(project.dependencies.create(catalog.findLibrary("errorprone-core").orElseThrow().get()))
-    }
-
-    // 5. Line-wide test stack: modules never declare test framework versions.
+    // 4. Test stack per platform version: modules never declare test framework versions.
     dependencies.add("testImplementation", dependencies.platform(catalog.findLibrary("junit-bom").orElseThrow().get()))
     dependencies.add("testImplementation", catalog.findLibrary("junit-jupiter").orElseThrow().get())
     dependencies.add("testRuntimeOnly", catalog.findLibrary("junit-launcher").orElseThrow().get())
     tasks.withType<Test>().configureEach { useJUnitPlatform() }
 
-    // 5b. shared/ code is compiled for 21 but runs on every line's JDK: test it on each one.
-    if (line == JvmLine.SHARED) {
+    // 4b. shared/ code is compiled for 21 but runs on every platform version's JDK: test it on each one.
+    if (platform == PlatformVersion.SHARED) {
         val sourceSets = extensions.getByType<SourceSetContainer>()
         val toolchains = extensions.getByType<JavaToolchainService>()
-        JvmLine.entries.filter { it != JvmLine.SHARED }
+        PlatformVersion.entries.filter { it != PlatformVersion.SHARED }
             .map { extensions.getByType<VersionCatalogsExtension>().named(it.catalog).findVersion("jdk").orElseThrow().requiredVersion.toInt() }
             .filter { it != jdk }.distinct()
             .forEach { consumerJdk ->
                 val testOnJdk = tasks.register("testOnJdk$consumerJdk", Test::class.java) {
-                    description = "Runs shared tests on JDK $consumerJdk, the runtime of a consuming JVM line."
+                    description = "Runs shared tests on JDK $consumerJdk, the runtime of a consuming platform version."
                     group = "verification"
                     testClassesDirs = sourceSets.getByName("test").output.classesDirs
                     classpath = sourceSets.getByName("test").runtimeClasspath
@@ -81,10 +80,10 @@ fun Project.configureJvmLine(line: JvmLine) {
             }
     }
 
-    // 6. Dependency fence: modules are independent. A function never depends on another project of
+    // 5. Dependency fence: modules are independent. A function never depends on another project of
     //    this build; shared code comes from the shared/ included build by coordinates.
     //    (The org.gradle.jvm.version attribute separately blocks 25-bytecode on a 21 classpath.)
-    if (line != JvmLine.SHARED) {
+    if (platform != PlatformVersion.SHARED) {
         configurations.configureEach {
             dependencies.withType(ProjectDependency::class.java).configureEach {
                 throw GradleException("${project.path} may not depend on project '$path'. Modules are independent; " +
@@ -93,9 +92,9 @@ fun Project.configureJvmLine(line: JvmLine) {
         }
     }
 
-    // 7. Release fingerprint of the shipped bytes (functions only), see ReleaseFingerprint.
+    // 6. Release fingerprint of the shipped bytes (functions only), see ReleaseFingerprint.
     //    The runtime classpath includes the shared/ jars, so a shared change moves every consumer's fingerprint.
-    if (line != JvmLine.SHARED) {
+    if (platform != PlatformVersion.SHARED) {
         tasks.register<ReleaseFingerprint>("releaseFingerprint") {
             artifact.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
             runtimeClasspath.from(configurations.named("runtimeClasspath"))
@@ -104,17 +103,17 @@ fun Project.configureJvmLine(line: JvmLine) {
     }
 
     // Shared libraries stop here: no coordinates beyond the substitution key, no version, no release.
-    if (line == JvmLine.SHARED) {
+    if (platform == PlatformVersion.SHARED) {
         group = SHARED_GROUP
         return
     }
 
-    // 8. Coordinates: group from the repo-level company.group property (never derived from the
+    // 7. Coordinates: group from the repo-level company.group property (never derived from the
     //    project path, so moving a module from jvm-v1 to jvm-v2 keeps groupId:artifactId).
     group = providers.gradleProperty("company.group").orNull
         ?: throw GradleException("Set company.group=<groupId> in the root gradle.properties")
 
-    // 9. Version: the module's own gradle.properties `version=` is the single source of truth
+    // 8. Version: the module's own gradle.properties `version=` is the single source of truth
     //    (the version of the LAST release on this branch). Release builds pass -Pcompany.release=true.
     //    Any other build is labelled with the NEXT version as a -SNAPSHOT, so it sorts above the last
     //    release: next MINOR by default (main), next PATCH with -Pcompany.snapshotBump=patch (maintenance/*).

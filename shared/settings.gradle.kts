@@ -2,7 +2,7 @@
 // The root build includes it with includeBuild("shared"); functions consume a library by
 // coordinates ("monorepo.shared:<lib>") and Gradle substitutes the project. Nothing is published.
 // An included build inherits neither repositories nor catalogs, so both are declared again here
-// from the same files: one source of truth per line.
+// from the same files: one source of truth per platform version.
 pluginManagement {
     includeBuild("../build-logic")
     repositories {
@@ -17,8 +17,8 @@ dependencyResolutionManagement {
         mavenCentral()         // PRODUCTION: Artifactory maven virtual repo
     }
     versionCatalogs {
-        // sharedLibs for the libraries' own dependencies; the line catalogs only provide each
-        // line's JDK, so shared code is tested on every JDK that consumes it.
+        // sharedLibs for the libraries' own dependencies; the jvm-v1/jvm-v2 catalogs only provide each
+        // platform version's JDK, so shared code is tested on every JDK that consumes it.
         create("sharedLibs") { from(files("../gradle/shared.versions.toml")) }
         create("jvmV1Libs") { from(files("../gradle/jvm-v1.versions.toml")) }
         create("jvmV2Libs") { from(files("../gradle/jvm-v2.versions.toml")) }

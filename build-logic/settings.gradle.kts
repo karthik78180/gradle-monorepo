@@ -1,6 +1,6 @@
 // build-logic/settings.gradle.kts
 // Included build: does NOT inherit repositories or catalogs from the main build,
-// so the same TOML files are re-declared here. One file per line remains the single source.
+// so the same TOML files are re-declared here. One file per platform version remains the single source.
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
@@ -20,6 +20,6 @@ rootProject.name = "build-logic"
 // A project that applies company.function.jvm-v1 only gets conventions-jvm-v1's runtime classpath.
 include("conventions-base", "conventions-jvm-v1", "conventions-jvm-v2", "conventions-shared")
 
-// SKELETON ONLY: stand-ins for the two existing corporate plugins.
+// SKELETON ONLY: stand-ins for the two existing platform plugins.
 // In production delete this line; the coordinates in the catalogs resolve from Artifactory.
-includeBuild("../corporate-plugins-stub")
+includeBuild("../platform-plugins-stub")

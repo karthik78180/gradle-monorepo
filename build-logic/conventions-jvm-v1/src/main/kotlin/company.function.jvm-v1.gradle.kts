@@ -1,6 +1,6 @@
 // company.function.jvm-v1 — the ONE plugin a functions/jvm-v1 module applies.
 plugins {
-    id("com.company.jvm-v1")   // existing corporate plugin: compilation, Error Prone, Artifactory publishing, JVM conventions
+    id("com.company.jvm-v1")   // existing jvm-v1 platform plugin (compilation, static analysis, publishing)
 }
 
-configureJvmLine(JvmLine.V1)
+configurePlatformVersion(PlatformVersion.V1)

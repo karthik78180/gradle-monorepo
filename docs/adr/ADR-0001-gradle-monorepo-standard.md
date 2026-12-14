@@ -1,12 +1,12 @@
-# ADR-0001: Company standard for Gradle monorepos with two JVM lines (JDK 21 and JDK 25)
+# ADR-0001: Company standard for Gradle monorepos with two platform versions (jvm-v1 on JDK 21, jvm-v2 on JDK 25)
 
 | | |
 |---|---|
 | **Status** | Proposed |
 | **Date** | 2026-12-14 |
-| **Deciders** | Principal Architects (Build & Release), VP Technology, Platform Build team lead, Security Architecture, one pilot domain lead per JVM line |
-| **Consulted** | Owners of the existing jvm-v1 and jvm-v2 corporate plugins, Artifactory administrators, CI platform team |
-| **Targets** | Gradle 9.9.4 (current release; built 2026-12-10 per services.gradle.org), Kotlin DSL with the Kotlin bundled in Gradle 9.9.4, Error Prone 2.54.0, `net.ltgt.errorprone` 5.2.0 |
+| **Deciders** | Principal Architects (Build & Release), VP Technology, Platform Build team lead, Security Architecture, one pilot domain lead per platform version |
+| **Consulted** | Owners of the existing jvm-v1 and jvm-v2 platform plugins, Artifactory administrators, CI platform team |
+| **Targets** | Gradle 9.9.4 (current release; built 2026-12-10 per services.gradle.org), Kotlin DSL with the Kotlin bundled in Gradle 9.9.4 |
 | **Reference implementation** | This repository. Every build file listed in Appendix A was built and tested with Gradle 9.9.4 on 2026-12-14 (results in Appendix B). |
 
 ## 1. Decision summary (for a 60-second read)
@@ -14,38 +14,31 @@
 **What we decided**
 
 - Each **business domain** (not each team) gets **one monorepo**: a Gradle multi-project build for its function modules, plus one included build for its shared libraries. It replaces the domain's function repositories (about 6,000 company-wide today) and its shared-library repositories (additional to the 6,000).
-- Function modules live under `functions/jvm-v1` (JDK 21) or `functions/jvm-v2` (JDK 25). A module is one deployable that holds any number of functions. Modules are independent: no module depends on another.
-- Line-neutral Java libraries live under `shared/`, which is a Gradle **included build**. Functions consume them from source; they are built for JDK 21, tested on both JDKs, and **never published** (publishing shared libraries is out of scope).
-- Each module applies exactly **one convention plugin for its line**. That plugin wraps the existing corporate plugin for the line and adds the monorepo rules:
+- Function modules live under `functions/jvm-v1` or `functions/jvm-v2`. The folder only **identifies the module's platform version**: jvm-v1 builds and runs on JDK 21, jvm-v2 on JDK 25. A module is one deployable that holds any number of functions. Modules are independent: no module depends on another.
+- Java libraries that both platform versions use live under `shared/`, which is a Gradle **included build**. Functions consume them from source; they are built for JDK 21, tested on both JDKs, and **never published** (publishing shared libraries is out of scope).
+- Each module applies exactly **one convention plugin for its platform version**. That plugin applies the existing platform plugin, which already handles compilation, static analysis and publishing, and adds the monorepo rules, chiefly:
   - the JDK toolchain and `--release` level;
   - the location and dependency guards;
-  - the Error Prone version;
-  - Maven coordinates and versioning.
-- Gradle loads each line's plugins on a separate classpath. We proved this works.
-- Versions live in **one TOML catalog per JVM line plus a small catalog for `shared/`**. Your preference holds, with two documented limits.
-- Each module has an **independent semantic version**. It is stored in the module's own `gradle.properties` and recorded as an annotated tag **`<module>@<semver>`**, for example `orders-api@1.5.0`. The tag annotation records the JVM line.
+  - the module's version and release fingerprint.
+- Gradle loads each platform version's plugins on a separate classpath. We proved this works.
+- Versions live in **one TOML catalog per platform version plus a small catalog for `shared/`**. Your preference holds, with two documented limits.
+- Each module has an **independent semantic version**. It is stored in the module's own `gradle.properties` and recorded as an annotated tag **`<module>@<semver>`**, for example `orders-api@1.5.0`. The tag annotation records the platform version.
 - Branch policy:
   - `main` publishes major and minor releases only.
   - `maintenance/<module>/<major>.<minor>.x` publishes patches only.
 - A **release fingerprint** of the bytes that would ship means a change to shared build logic or a catalog releases only the modules whose output actually changed.
 
-**What it costs**
-
-- A new Platform-owned layer: thin convention plugins, a release orchestrator, a migration tool, and CI images with both JDKs.
-- Estimated 2–3 FTE during foundations and pilot, then about 1 FTE ongoing [Assumption].
-- Roughly 18–24 months to move all domains, in five phases with go/no-go gates (section 17).
-
 **What it buys**
 
 - One way to build, test, cache and release across the company.
 - JDK 21 and 25 cannot mix by accident: every mix-up we tried failed the build with a clear message.
-- A library, platform or security bump is one change per domain instead of one per repository.
+- A library, platform plugin or security bump is one change per domain instead of one per repository.
 - *Execution* time on CI grows with the size of the change; clone and configuration time still grow slowly with repo size (section 12).
 - Teams move modules from JDK 21 to JDK 25 one at a time, with no big-bang migration.
 
 **Top risks**
 
-1. The existing corporate plugins must meet a short compatibility contract (section 8.4, Q1).
+1. The existing platform plugins must meet a short compatibility contract (section 8.3, Q1).
 2. Vert.x 3.9 on jvm-v1 is end of life upstream, so jvm-v1 carries CVE exposure until modules move.
 3. Migrated history needs a "migration baseline" so the first release after import is a real change (section 17.2).
 
@@ -57,42 +50,41 @@
 
 **How the platform works today**
 
-- About **6,000 function repositories**. Each holds one deployable with any number of functions (handlers) and publishes one versioned artifact to Artifactory.
+- About **6,000 function repositories**. Each holds one deployable with any number of functions (handlers) and publishes one versioned artifact to Artifactory through the platform plugin of its platform version.
 - **Shared libraries live in further repositories**, not counted in the 6,000. A domain usually has several. The owning team publishes each library, and every consumer bumps the version in its own repository.
 - Every repository has its own Gradle version, wrapper, copy-pasted build logic, version declarations, CI pipeline and tags. Each publishes major and minor releases from `main` and patches from `maintenance/*`.
 
-**Why teams asked for monorepo support**
+**Why we are launching monorepo support**
 
-Function teams asked the platform to support monorepos, for three reasons:
+Function teams asked the platform to support monorepos. Their reasons, and the further gains for the platform, are:
 
-1. **Dependency and platform updates.** Today a library bump, or a change of the platform version, is the same one-line change repeated in every repository, each with its own PR, review, pipeline run and release. In a domain monorepo it is one change to one catalog line.
-2. **Vulnerabilities.** A CVE fix lands once per domain and line, instead of in dozens of repositories that drift apart and are patched at different speeds.
+1. **Dependency and platform updates.** Today a library bump, or a platform plugin upgrade, is the same one-line change repeated in every repository, each with its own PR, review, pipeline run and release. In a domain monorepo it is one change to one catalog line.
+2. **Vulnerabilities.** A CVE fix lands once per domain and platform version, instead of in dozens of repositories that drift apart and are patched at different speeds.
 3. **Shared libraries.** Today a library change means publish, then bump each consumer, then release each consumer. In a monorepo the library and all its consumers are built and tested in the same PR, and nothing is published in between.
+4. **Atomic cross-module changes.** A refactoring that touches a library and five functions is one reviewed PR, not six coordinated ones.
+5. **One build and one pipeline per domain**, with one remote build cache, instead of dozens of pipelines that each start cold.
+6. **Governance set up once.** Branch protection, CODEOWNERS, secret scanning and dependency bots are configured per domain, not per repository.
+7. **Visibility.** Code search, impact analysis ("who uses this library?") and ownership are in one place.
+8. **Gradual JDK migration.** Modules move from jvm-v1 (JDK 21) to jvm-v2 (JDK 25) one at a time, in place, with their jvm-v1 patch lines kept alive.
+9. **Fewer repositories** to create, audit and archive: a few hundred instead of thousands.
 
-Further benefits [Recommendation]:
-
-- **Atomic cross-module changes.** A refactoring that touches a library and five functions is one reviewed PR, not six coordinated ones.
-- **One build and one pipeline per domain**, with one remote build cache, instead of dozens of pipelines that each start cold.
-- **Governance set up once.** Branch protection, CODEOWNERS, secret scanning and dependency bots are configured per domain, not per repository.
-- **Visibility.** Code search, impact analysis ("who uses this library?") and ownership are in one place.
-- **Gradual JDK migration.** Modules move from JDK 21 to JDK 25 one at a time, in place, with their JDK 21 patch lines kept alive.
-- **Fewer repositories** to create, audit and archive: a few hundred instead of thousands.
-
-The costs are real too: a larger clone, the need for change-aware CI and caching, release tooling for per-module versions, and more people sharing one repository. Sections 10, 12 and 16 deal with them.
+Items 4 to 9 are [Recommendation]. A monorepo also brings a larger clone, the need for change-aware CI and caching, release tooling for per-module versions, and more people sharing one repository. Sections 10, 12 and 16 deal with them.
 
 **Boundary: the domain, not the team.** The company will consolidate repositories into **one monorepo per business domain**. Domains are stable while teams reorganise. Several teams may work in one domain; CODEOWNERS assigns each module and shared library to a team.
 
-Two JVM lines must coexist during a migration window of several years:
+**Two platform versions.** Each platform version has an existing platform plugin that already handles compilation settings, static analysis, publishing to Artifactory and JVM conventions. This ADR does not change those plugins; it only applies the right one to each module. The `jvm-v1` and `jvm-v2` folders exist **only to identify a module's platform version**. They are not separate builds, and nothing else about a module depends on them.
 
-| Line | JDK | Typical stack today | Corporate plugin |
+| Platform version | Folder | JDK | Typical stack today |
 |---|---|---|---|
-| jvm-v1 | 21 | Vert.x 3.9.16 (end of life upstream; see 9.1) | existing `jvm-v1` plugin: compilation and targets, Error Prone, Artifactory publishing, JVM conventions |
-| jvm-v2 | 25 | Vert.x 5.x and other current libraries | existing `jvm-v2` plugin, equivalent to jvm-v1 |
+| jvm-v1 | `functions/jvm-v1/<module>` | 21 | Vert.x 3.9.16 (end of life upstream; see 9.1) |
+| jvm-v2 | `functions/jvm-v2/<module>` | 25 | Vert.x 5.x and other current libraries |
+
+Both platform versions will coexist for several years while modules move from jvm-v1 to jvm-v2.
 
 The questions this ADR answers:
 
 1. How do two JDKs coexist in one build without bleeding into each other?
-2. How is the right corporate plugin applied automatically and in isolation?
+2. How is the right platform plugin applied automatically and in isolation?
 3. Where do versions live?
 4. How are thousands of independently versioned modules tagged, branched, released and migrated, including their existing tags?
 5. How does the build stay fast as modules accumulate?
@@ -105,7 +97,7 @@ The questions this ADR answers:
 - G1: One repository layout and build architecture for every domain monorepo, so tooling is written once.
 - G2: Hard isolation between JDK 21 and JDK 25: compile level, runtime level, consumption and plugin classpath.
 - G3: No per-module boilerplate. A module needs one `plugins {}` line plus its own dependencies.
-- G4: Versions declared in one place per line, readable by humans and updatable by bots.
+- G4: Versions declared in one place per platform version, readable by humans and updatable by bots.
 - G5: Independent semantic versioning per module, with immutable, auditable tags. Release only what changed.
 - G6: CI cost that grows with the change, not the repo size.
 - G7: A safe, reversible migration of about 6,000 function repositories and the domains' shared-library repositories, keeping history and tag continuity.
@@ -113,7 +105,7 @@ The questions this ADR answers:
 
 **Non-goals**
 
-- Replacing or rewriting the existing jvm-v1 and jvm-v2 corporate plugins. We integrate them as they are.
+- Replacing or rewriting the existing jvm-v1 and jvm-v2 platform plugins. We integrate them as they are.
 - Deployment and runtime orchestration, which come after Artifactory.
 - A single company-wide mega-monorepo.
 - Publishing shared libraries. Shared code is consumed from source through an included build. Libraries used by more than one domain stay in their own repositories and are not covered here (Q11).
@@ -127,10 +119,10 @@ The questions this ADR answers:
 |---|---|
 | F1 | jvm-v1 modules compile, test and run on JDK 21. jvm-v2 modules do the same on JDK 25. |
 | F2 | A JDK 25 module cannot be compiled at the wrong level or consumed by a JDK 21 module. |
-| F3 | The correct corporate plugin is applied per line, with no logic copied into modules. |
-| F4 | Each line has its own dependency and plugin versions, declared centrally. |
-| F5 | `shared/` libraries can be consumed by both lines, from source, without being published. |
-| F6 | Each module (one deployable holding one or more functions) is published as an independently versioned artifact. Tags identify the module and the version; the tag annotation records the line. |
+| F3 | The correct platform plugin is applied per platform version, with no logic copied into modules. |
+| F4 | Each platform version has its own dependency and plugin versions, declared centrally. |
+| F5 | `shared/` libraries can be consumed by both platform versions, from source, without being published. |
+| F6 | Each module (one deployable holding one or more functions) is published as an independently versioned artifact. Tags identify the module and the version; the tag annotation records the platform version. |
 | F7 | Publishing is allowed only from `main` (major and minor) and `maintenance/*` (patch). |
 | F8 | A module can move from jvm-v1 to jvm-v2 on its own, and patches for its jvm-v1 release line stay possible. |
 | F9 | Existing repositories migrate in with their history and their tags. |
@@ -151,7 +143,7 @@ The questions this ADR answers:
 
 ## 5. Decision and repository structure
 
-**[Recommendation]** Use **one monorepo per business domain**: a **multi-project Gradle build for the function modules**, with the domain's shared libraries in **one included build, `shared/`**. Build logic lives in a second included build (`build-logic`) with **one plugin project per JVM line**, and each line has its own version catalog. The full alternatives analysis is in section 15.
+**[Recommendation]** Use **one monorepo per business domain**: a **multi-project Gradle build for the function modules**, with the domain's shared libraries in **one included build, `shared/`**. Build logic lives in a second included build (`build-logic`) with **one plugin project per platform version**, and each platform version has its own version catalog. The full alternatives analysis is in section 15.
 
 ```text
 <domain-monorepo>/
@@ -167,20 +159,20 @@ The questions this ADR answers:
 │   └── shared.versions.toml                # catalog "sharedLibs"
 ├── build-logic/                     # included build; one project = one plugin artifact = one classpath
 │   ├── settings.gradle.kts
-│   ├── conventions-base/            # line-neutral Kotlin: JvmLine, guards, versioning, fingerprint
-│   ├── conventions-jvm-v1/          # plugin id: company.function.jvm-v1  → wraps corporate jvm-v1 plugin
-│   ├── conventions-jvm-v2/          # plugin id: company.function.jvm-v2  → wraps corporate jvm-v2 plugin
+│   ├── conventions-base/            # shared Kotlin: PlatformVersion, guards, versioning, fingerprint
+│   ├── conventions-jvm-v1/          # plugin id: company.function.jvm-v1  → applies the jvm-v1 platform plugin
+│   ├── conventions-jvm-v2/          # plugin id: company.function.jvm-v2  → applies the jvm-v2 platform plugin
 │   └── conventions-shared/          # plugin id: company.shared-library
 ├── functions/
-│   ├── jvm-v1/                      # JDK 21
+│   ├── jvm-v1/                      # platform version jvm-v1 = JDK 21 (folder name identifies it)
 │   │   └── <module>/  build.gradle.kts, gradle.properties (version=…), src/   # one deployable, n functions
-│   └── jvm-v2/                      # JDK 25
+│   └── jvm-v2/                      # platform version jvm-v2 = JDK 25
 │       └── <module>/  build.gradle.kts, gradle.properties (version=…), src/   # one deployable, n functions
 ├── shared/                          # INCLUDED BUILD: the domain's libraries; --release 21, tested on 21 and 25, never published
 │   ├── settings.gradle.kts          # its own repositories, catalogs, library discovery, guard
 │   ├── build.gradle.kts             # checkAll aggregate (wired into the root check)
 │   └── <lib>/  build.gradle.kts, src/          # no version: consumed from source
-├── scripts/catalog-lint.sh          # cross-line catalog lint (§9.2)
+├── scripts/catalog-lint.sh          # catalog lint across platform versions (§9.2)
 ├── .github/CODEOWNERS               # ownership (§10.2); workflows come from the reusable CI template
 └── release/ (optional)               # release orchestrator configuration
 ```
@@ -209,11 +201,12 @@ Why each choice was made:
 
 | Choice | Why |
 |---|---|
-| One multi-project build, not a composite of per-line builds | One `./gradlew build`, one configuration cache, one IDE import, one place for repositories and caching. Gradle calls the multi-project build "the standard" [G-ORG]. Composite builds duplicate settings: included builds "do not share any configuration" [G-COMP]. |
+| One multi-project build, not a composite of one build per platform version | One `./gradlew build`, one configuration cache, one IDE import, one place for repositories and caching. Gradle calls the multi-project build "the standard" [G-ORG]. Composite builds duplicate settings: included builds "do not share any configuration" [G-COMP]. |
 | `build-logic` included build, not `buildSrc` | Gradle's best-practice guide prefers an included `build-logic`. "Any change in `buildSrc` causes the entire build to become out-of-date" [G-BP-STRUCT]. |
-| One plugin project per line inside `build-logic` | Each plugin artifact has its own runtime classpath. This is what gives plugin classpath isolation between lines, proven in Appendix B, test B3. |
+| One plugin project per platform version inside `build-logic` | Each plugin artifact has its own runtime classpath. This is what gives plugin classpath isolation between platform versions, proven in Appendix B, test B3. |
 | `shared/` as **one** included build, consumed by coordinates | Shared libraries are not published. An included build lets a function declare `implementation("monorepo.shared:common-lib")`, and Gradle substitutes the project from source [G-COMP], so a library change and all its consumers build and test in one PR. One included build for all libraries keeps a single extra settings file, however many libraries the domain has. The costs: `shared/settings.gradle.kts` re-declares repositories and catalogs, because included builds "do not share any configuration" [G-COMP], and the root build must wire in shared checks explicitly (root `build.gradle.kts`). [Verified, B1/B16] |
-| Modules discovered from folders in `settings.gradle.kts` | Adding a module never touches shared files, which avoids merge-conflict hot spots at scale. Module names must be unique across lines, because the name is the artifactId, the tag component and the maintenance branch component. |
+| `functions/jvm-v1` and `functions/jvm-v2` folders | They only identify a module's platform version. The folder selects the convention plugin (and with it the platform plugin and JDK), and guards 1 and 2 in 7.4 reject a module whose plugin does not match its folder. Moving a module to another platform version is a folder move (10.6). |
+| Modules discovered from folders in `settings.gradle.kts` | Adding a module never touches shared files, which avoids merge-conflict hot spots at scale. Module names must be unique across platform versions, because the name is the artifactId, the tag component and the maintenance branch component. |
 | Root `build.gradle.kts` without shared logic | Gradle discourages `allprojects {}` and `subprojects {}`, and they break Isolated Projects [G-BP-GENERAL][G-IP]. Its only content makes root `check` depend on `:shared:checkAll`, because a root build does not run an included build's tests on its own. |
 | Version in the module's `gradle.properties` | It is read without git, works offline and from source archives, is visible in review, and is cheap to read at configuration time. |
 | `groupId` from the repo-level `company.group` property; `artifactId` = module folder name | Coordinates never depend on the project path, so moving a module from jvm-v1 to jvm-v2 keeps `groupId:artifactId`. [Verified, B15] Gradle's default group would have been `<root>.functions.jvm-v1`. |
@@ -236,8 +229,7 @@ Why each choice was made:
 | Configuration cache | Preferred mode since 9.0; default in Gradle 10 | [Verified] preferred-mode status; Gradle 10 default is an announced plan [G-CC] |
 | Isolated Projects | Incubating | [Verified] [G-IP]. The skeleton passes with it on (Appendix B, test B9). |
 | Daemon JVM criteria | Stable since 9.2.0 | [Verified] [G-REL-920] |
-| `gradle.lifecycle.afterProject` | **Incubating since 8.8** [G-JAVADOC-GRADLE]; Isolated-Projects-safe callback, registered from settings | Used for the plugin guard (R4 covers API change). [Verified] works in 9.9.4 (B4). The Isolated Projects page recommends `gradle.lifecycle` callbacks [G-IP]. |
-| Error Prone / `net.ltgt.errorprone` | 2.54.0 / 5.2.0 | [Verified] [EP-REL][EPG-REL] |
+| `gradle.lifecycle.afterProject` | **Incubating since 8.8** [G-JAVADOC-GRADLE]; Isolated-Projects-safe callback, registered from settings | Used for the plugin guard (R3 covers API change). [Verified] works in 9.9.4 (B4). The Isolated Projects page recommends `gradle.lifecycle` callbacks [G-IP]. |
 
 ### 6.2 Settings (summary; full file in Appendix A)
 
@@ -248,7 +240,7 @@ Why each choice was made:
 - The remote build cache: configured only when CI provides a URL, and pushing only when `GRADLE_CACHE_PUSH` is exactly `true` (12.2).
 - Where plugins and dependencies come from: `pluginManagement` and `dependencyResolutionManagement` with `RepositoriesMode.FAIL_ON_PROJECT_REPOS` [G-CENTRAL-REPOS].
 - Which catalogs exist: `jvmV1Libs`, `jvmV2Libs` and `sharedLibs`.
-- That every module applies its line's convention plugin. The check is in `gradle.lifecycle.afterProject`.
+- That every module applies the convention plugin of its platform version. The check is in `gradle.lifecycle.afterProject`.
 
 > **Gotcha we hit while testing (B4):** Gradle *isolates* (serialises) `gradle.lifecycle` actions. An action that captures a value defined at the top of the settings script fails with "cannot serialize Gradle script object references". Declare the data inside the lambda, as the skeleton does.
 
@@ -272,7 +264,7 @@ org.gradle.java.installations.fromEnv=JDK21_HOME,JDK25_HOME
 ```mermaid
 flowchart LR
   subgraph build-logic
-    base[conventions-base<br/>JvmLine, guards, version, fingerprint]
+    base[conventions-base<br/>PlatformVersion, guards, version, fingerprint]
     v1[conventions-jvm-v1<br/>id company.function.jvm-v1]
     v2[conventions-jvm-v2<br/>id company.function.jvm-v2]
     sh[conventions-shared<br/>id company.shared-library]
@@ -280,9 +272,8 @@ flowchart LR
     v2 --> base
     sh --> base
   end
-  v1 --> cp1[(corporate jvm-v1 plugin<br/>version from jvm-v1.versions.toml)]
-  v2 --> cp2[(corporate jvm-v2 plugin<br/>version from jvm-v2.versions.toml)]
-  sh --> ep[(net.ltgt.errorprone)]
+  v1 --> cp1[(jvm-v1 platform plugin<br/>version from jvm-v1.versions.toml)]
+  v2 --> cp2[(jvm-v2 platform plugin<br/>version from jvm-v2.versions.toml)]
   m1[functions/jvm-v1/*] -->|plugins id| v1
   m2[functions/jvm-v2/*] -->|plugins id| v2
   subgraph shared [shared/ included build]
@@ -292,7 +283,7 @@ flowchart LR
   m1 & m2 -->|monorepo.shared:lib, substituted from source| s1
 ```
 
-`conventions-base` has **no third-party plugin dependencies**, so sharing it never couples the two lines' plugin versions.
+`conventions-base` has **no third-party plugin dependencies**, so sharing it never couples the two platform plugins' dependencies.
 
 ---
 
@@ -304,12 +295,12 @@ flowchart LR
 |---|---|---|
 | **Launcher JVM** | The JVM that runs `gradlew` | Whatever is on `PATH` or `JAVA_HOME` |
 | **Daemon JVM** | Runs Gradle itself, build scripts and plugins | `gradle/gradle-daemon-jvm.properties` → `toolchainVersion=21` |
-| **Java toolchain** | Runs `javac`, tests, javadoc and `JavaExec` for a project | `java.toolchain.languageVersion`, set per line by the convention plugin |
+| **Java toolchain** | Runs `javac`, tests, javadoc and `JavaExec` for a project | `java.toolchain.languageVersion`, set per platform version by the convention plugin |
 
 - [Verified] "By default, Gradle uses the same Java toolchain for running Gradle itself and building JVM projects." Daemon JVM criteria separate the two [G-TOOLCHAINS][G-DAEMON].
 - [Verified] Daemon JVM criteria arrived in 8.8 as incubating. Auto-download came in 8.13, and the feature has been stable since 9.2 [G-REL-88][G-REL-813][G-REL-920].
 - [Verified in B2] With the launcher on JDK 25, `./gradlew --version` reports "Daemon JVM: Compatible with Java 21 … (from gradle/gradle-daemon-jvm.properties)". The daemon ran on the installed Zulu 21, and module tests asserted JDK 21 and JDK 25 respectively.
-- [Recommendation] **Daemon JVM = 21.** The corporate plugins must run on the daemon. A plugin compiled for Java 25 would not load on a 21 daemon, so require the corporate plugins to target Java 17 or 21. Move the daemon to 25 when jvm-v1 retires, or earlier once every plugin is tested on 25.
+- [Recommendation] **Daemon JVM = 21.** The platform plugins must run on the daemon. A plugin compiled for Java 25 would not load on a 21 daemon, so require the platform plugins to target Java 17 or 21. Move the daemon to 25 when jvm-v1 retires, or earlier once every plugin is tested on 25.
 - [Verified] `./gradlew updateDaemonJvm` **fails unless toolchain download repositories are configured**. In 9.9.4 the error is "No toolchain download repositories configured" (B2; consistent with [G-UPG-9]). Until the internal resolver from 7.5 exists, the file is written by hand with `toolchainVersion` only.
 
 ### 7.2 Minimum Gradle version for JDK 25
@@ -322,7 +313,7 @@ flowchart LR
 - [Verified] Gradle's docs call `sourceCompatibility`/`targetCompatibility` "a legacy mechanism": they do not stop code from using newer JDK APIs. `options.release` "ensures the specified language level is used" [G-BUILD-JAVA].
 - [Verified] With a toolchain set, `sourceCompatibility` defaults to the toolchain's language version [G-JAVA-PLUGIN].
 - [Assumption] The docs do not say whether Gradle passes `--release` automatically when a toolchain is set. To validate, run `--info` on `compileJava` and inspect the compiler arguments.
-- [Recommendation] The convention plugin sets **`options.release = <line JDK>` explicitly**. It is harmless if Gradle already does so, and it pins both the language level and the platform API.
+- [Recommendation] The convention plugin sets **`options.release = <JDK of the platform version>` explicitly**. It is harmless if Gradle already does so, and it pins both the language level and the platform API.
 - [Verified in B6] Code using unnamed variables (a JDK 22+ feature) fails in a jvm-v1 module with "unnamed variables are a preview feature and are disabled by default".
 
 ### 7.4 Preventing wrong-level compilation and consumption
@@ -331,7 +322,7 @@ There are five layers of defence. Each one was proven in Appendix B.
 
 | # | Guard | Mechanism | Test |
 |---|---|---|---|
-| 1 | A module uses the wrong line's plugin | `configureJvmLine()` checks that `project.path` starts with `:functions:<line>:` | B5: "…applies the jvm-v2 convention but is not under :functions:jvm-v2:" |
+| 1 | A module uses the wrong platform version's plugin | `configurePlatformVersion()` checks that `project.path` starts with `:functions:<platform>:` | B5: "…applies the jvm-v2 convention but is not under :functions:jvm-v2:" |
 | 2 | A module applies no convention at all | `gradle.lifecycle.afterProject` in settings | B4: "…must apply plugins { id("company.function.jvm-v2") }" |
 | 3 | A module depends on another module | Dependency fence: any project dependency in a function module fails. Shared code comes from the `shared/` included build by coordinates | B7: "…may not depend on project ':functions:jvm-v1:module-a'. Modules are independent…" |
 | 4 | 25-level bytecode on a 21 classpath | Gradle's `org.gradle.jvm.version` variant attribute (automatic) | B8: "Dependency resolution is looking for a library compatible with JVM runtime version 21, but 'project ':shared:common-lib'' is only compatible with JVM runtime version 25 or newer." |
@@ -339,7 +330,7 @@ There are five layers of defence. Each one was proven in Appendix B.
 
 - [Verified] Gradle "refuses to use a dependency built for a more recent JVM than this module's target compatibility." This also holds for external artifacts that carry Gradle Module Metadata [G-JAVA-PLUGIN][G-VARIANT-ATTR].
 - [Recommendation] Forbid `java { disableAutoTargetJvm() }` in function modules; a code-review rule enforces it.
-- Artifacts published **without** Gradle Module Metadata (POM only) carry no JVM attribute. For those, the `--release` compile check and tests on the line JDK are the safety net. **[Recommendation]** The corporate plugins must publish Gradle Module Metadata. That is Gradle's default with `maven-publish`.
+- Artifacts published **without** Gradle Module Metadata (POM only) carry no JVM attribute. For those, the `--release` compile check and tests on the platform version's JDK are the safety net. Contract item 6 (8.3) requires the platform plugins to publish Gradle Module Metadata, Gradle's default with `maven-publish`; confirm in Q1.
 
 ### 7.5 Toolchain provisioning: auto-provisioning versus pre-installed JDKs
 
@@ -361,62 +352,43 @@ There are five layers of defence. Each one was proven in Appendix B.
 
 | Option | Boilerplate | Plugin isolation | Configuration cache / Isolated Projects | IDE clarity | Verdict |
 |---|---|---|---|---|---|
-| A. One line per module, `plugins { id("company.function.jvm-v1") }`, plus guards that reject a wrong or missing plugin | 1 line | **Full**: each line's plugin sits on a separate classpath | Safe | Explicit and navigable | **Chosen** |
-| B. A settings plugin applies plugins by path, using `gradle.lifecycle.beforeProject { pluginManager.apply(...) }` | 0 lines | **Lost**: both lines' plugins must be on the settings classpath, which is the parent of every project's classloader, so conflicting versions collapse into one | Safe | Hidden ("where does this come from?") | Rejected: it breaks requirement F3 isolation |
+| A. One line per module, `plugins { id("company.function.jvm-v1") }`, plus guards that reject a wrong or missing plugin | 1 line | **Full**: each platform version's plugin sits on a separate classpath | Safe | Explicit and navigable | **Chosen** |
+| B. A settings plugin applies plugins by path, using `gradle.lifecycle.beforeProject { pluginManager.apply(...) }` | 0 lines | **Lost**: both platform versions' plugins must be on the settings classpath, which is the parent of every project's classloader, so conflicting versions collapse into one | Safe | Hidden ("where does this come from?") | Rejected: it breaks requirement F3 isolation |
 | C. Root `subprojects { if (path…) apply(…) }` | 0 lines | Lost, for the same reason | Breaks Isolated Projects; discouraged [G-BP-GENERAL] | Hidden | Rejected |
-| D. Each module applies the corporate plugin directly, plus copied glue | Many lines | Full | Depends on the glue | Explicit | Rejected: duplication |
+| D. Each module applies the platform plugin directly, plus copied glue | Many lines | Full | Depends on the glue | Explicit | Rejected: duplication |
 
-- [Recommendation] Option A puts one line of code in each module, and that line is the module's declaration of its JVM line. The `afterProject` guard makes forgetting it impossible.
-- [Assumption] The classloader reasoning for option B. Validate by building option B with the two stand-in plugins and observing that only one `net.ltgt.errorprone` version loads.
+- [Recommendation] Option A puts one line of code in each module, and that line is the module's declaration of its platform version. The `afterProject` guard makes forgetting it impossible.
+- [Assumption] The classloader reasoning for option B. Validate by building option B with the two stand-in plugins and observing that only one Gson version loads.
 
 ### 8.2 Classpath isolation, proven
 
-The stand-in corporate plugins deliberately depend on **different** versions of the Error Prone Gradle plugin: 4.4.0 for jvm-v1 and 5.2.0 for jvm-v2. One build prints:
+The two stand-in platform plugins deliberately depend on **different** versions of the same library, Gson 2.11.0 for jvm-v1 and 2.13.1 for jvm-v2, as two real platform plugins with conflicting dependencies would. One build prints:
 
 ```text
-:functions:jvm-v1:module-a -> gradle-errorprone-plugin-4.4.0.jar
-:functions:jvm-v1:module-b -> gradle-errorprone-plugin-4.4.0.jar
-:functions:jvm-v2:module-c -> gradle-errorprone-plugin-5.2.0.jar
-:functions:jvm-v2:module-d -> gradle-errorprone-plugin-5.2.0.jar
+:functions:jvm-v1:module-a -> gson-2.11.0.jar
+:functions:jvm-v1:module-b -> gson-2.11.0.jar
+:functions:jvm-v2:module-c -> gson-2.13.1.jar
+:functions:jvm-v2:module-d -> gson-2.13.1.jar
 ```
 
 - [Verified, B3] Isolation holds because:
-  1. each line plugin is a separate project in `build-logic`, so it is a separate artifact with its own runtime classpath;
-  2. modules of different lines are siblings, so no common parent project loads either plugin.
-- **Rule:** never apply a line plugin, or anything that depends on one, to the root project or to `:functions`. If you did, its classloader would become a parent of both lines.
+  1. each convention plugin is a separate project in `build-logic`, so it is a separate artifact with its own runtime classpath;
+  2. modules of different platform versions are siblings, so no common parent project loads either plugin.
+- **Rule:** never apply a platform version's plugin, or anything that depends on one, to the root project or to `:functions`. If you did, its classloader would become a parent of both platform versions.
 - [Assumption] Official docs do not describe classloader isolation between sibling projects. Our evidence is empirical (B3). Re-run B3 on every Gradle upgrade; it is part of the platform's compatibility test suite.
 
-### 8.3 Error Prone on JDK 21 and JDK 25
+### 8.3 Contract with the platform plugin owners
 
-| Fact | Status |
-|---|---|
-| Error Prone 2.43.0+ requires **JDK 21 or newer to run** ("The minimum supported JDK version to run Error Prone is now JDK 21") | [Verified] [EP-243][EP-INSTALL] |
-| Error Prone's upstream CI tests on JDK 21 and 25 | [Verified] [EP-CI] |
-| No release note states "first version supporting JDK 25" | [Assumption]. 2.54.0 passed on a 25 toolchain in B1 (sample code only). Validate on real modules in the pilot. |
-| 2.46.0+ needs `-XDaddTypeAnnotationsToSymbol=true` on JDK 21; `net.ltgt.errorprone` 4.4.0+ passes it automatically | [Verified] [EP-REL][EPG-REL] |
-| The plugin adds the needed `--add-exports`/`--add-opens` and forks `javac`, choosing the JDK from the task's toolchain | [Verified] [EPG-README] |
-| `net.ltgt.errorprone` **4.x calls `Configuration.setVisible`, which is deprecated for removal in Gradle 11** | [Verified, B10]: the deprecation trace points to `ErrorPronePlugin.kt` in 4.4.0. 5.x is a Java rewrite [EPG-REL]. |
-
-**[Recommendation]**
-
-- One Error Prone version (2.54.0) can serve both lines. It is still declared **per line catalog**, so a JDK-specific regression can be pinned on one line without blocking the other.
-- The convention plugin adds `error_prone_core` from the line catalog to the `errorprone` configuration. The corporate plugin only applies `net.ltgt.errorprone`.
-- Ask the jvm-v1 plugin owners to move to `net.ltgt.errorprone` 5.x before Gradle 11.
-
-### 8.4 Contract with the corporate plugin owners
-
-[Recommendation] Both plugins must:
+The platform plugins already own compilation settings, static analysis, publishing and Artifactory credentials, and this ADR leaves them as they are. [Recommendation] To work inside a monorepo, both plugins must also:
 
 1. Target Java 17 or 21 bytecode, so they run on the daemon JVM.
 2. Be configuration-cache compatible.
 3. Not set `java.toolchain`, or set it to the same value; the convention sets it last.
-4. Not hard-code `error_prone_core`, or let the `errorprone` configuration be extended.
-5. Read Artifactory credentials through `credentials(PasswordCredentials::class)`.
-6. Publish Gradle Module Metadata.
-7. Not use `allprojects`/`subprojects`.
-8. Put **no version, timestamp or build number inside archives** (for example `Implementation-Version` in the manifest). Volatile content breaks reproducibility, the build cache and the release fingerprint (10.4); the version belongs in publication metadata only.
-9. Not set `group`; the convention sets it from `company.group`.
-10. **Ship a self-contained deployable.** Bundle the `shared/` libraries into the function artifact (for example a shaded jar or a Lambda zip with `lib/`), and keep `monorepo.shared:*` out of the published POM and Gradle Module Metadata. [Verified, B15] Without this, the published metadata lists `monorepo.shared:common-lib` with no version, which no consumer can resolve.
+4. Not use `allprojects`/`subprojects`.
+5. Put **no version, timestamp or build number inside archives** (for example `Implementation-Version` in the manifest). Volatile content breaks reproducibility, the build cache and the release fingerprint (10.4); the version belongs in publication metadata only.
+6. Publish Gradle Module Metadata (Gradle's default with `maven-publish`), so guard 4 in 7.4 also protects consumers of published artifacts.
+7. **Ship a self-contained deployable.** Bundle the `shared/` libraries into the function artifact (for example a shaded jar or a Lambda zip with `lib/`), and keep `monorepo.shared:*` out of the published POM and Gradle Module Metadata. [Verified, B15] Without this, the published metadata lists `monorepo.shared:common-lib` with no version, which no consumer can resolve.
+8. Take `group` and `version` from the project. The convention sets `group` from `company.group` and `version` from the module's `gradle.properties`.
 
 [Assumption] These are not yet confirmed with the owners; see open question Q1.
 
@@ -432,34 +404,34 @@ The stand-in corporate plugins deliberately depend on **different** versions of 
 | **Every catalog is visible to every project** in the build. A catalog cannot be scoped to some projects | [Verified] [G-CATALOGS] |
 | A "Libs" suffix is advised to avoid clashes with extension names; it is not required | [Verified] [G-CATALOGS] |
 | Included builds (`build-logic`) do not inherit catalogs. Re-declare them with `from(files("../gradle/…"))` | [Verified] for `buildSrc` [G-CATALOGS]; [Verified] works for `build-logic` in B1 |
-| The `plugins {}` block of a precompiled script plugin cannot use catalog accessors. Use `VersionCatalogsExtension` | [Verified] [G-CATALOGS]; used in `JvmLine.kt` |
+| The `plugins {}` block of a precompiled script plugin cannot use catalog accessors. Use `VersionCatalogsExtension` | [Verified] [G-CATALOGS]; used in `PlatformVersion.kt` |
 | Catalogs declare versions but do not influence resolution. Platforms do (`platform()` recommends, `enforcedPlatform()` forces) | [Verified] [G-PLATFORMS][G-CENTRAL-CAT-PLAT] |
 | Catalogs can be published (`version-catalog` plugin) and imported with `from("group:artifact:version")` | [Verified] [G-CATALOG-PLUGIN] |
 | Vert.x 3.9 has been end of life since 2022. 3.9.16 (May 2023) was a best-effort CVE release | [Verified] [VERTX-3916] |
 
 ### 9.2 Options evaluated
 
-| Option | Fit for your platform (versions mostly differ: Vert.x 3.9.16 vs 5.x) | Main drawback |
+| Option | Fit for this platform (versions mostly differ: Vert.x 3.9.16 vs 5.x) | Main drawback |
 |---|---|---|
-| **One catalog per line** (your preference) | Strong. Each line's versions are owned, reviewed and bumped independently, and a JDK 21 module cannot pick up a JDK-25-only library version by "upgrading the shared entry". | All catalogs are visible to all projects, so a jvm-v1 module *could* write `jvmV2Libs.x`. Overlapping libraries are declared twice. |
-| One shared catalog with line-suffixed aliases (`vertx-v1`, `vertx-v2`) | Weak. One file for two owners creates merge contention, and the aliases are noisy. | Nothing stops cross-use; ownership is blurred. |
-| **Hybrid: per-line catalogs + `shared` catalog + per-line company platform (BOM) for org-wide floors** | Strongest. Your preference, plus enforcement of security floors across hundreds of repos. | One more artifact per line for the Platform team to publish. |
+| **One catalog per platform version** (your preference) | Strong. Each platform version's library versions are owned, reviewed and bumped independently, and a JDK 21 module cannot pick up a JDK-25-only library version by "upgrading the shared entry". | All catalogs are visible to all projects, so a jvm-v1 module *could* write `jvmV2Libs.x`. Overlapping libraries are declared twice. |
+| One shared catalog with version-suffixed aliases (`vertx-v1`, `vertx-v2`) | Weak. One file for two owners creates merge contention, and the aliases are noisy. | Nothing stops cross-use; ownership is blurred. |
+| **Hybrid: catalogs per platform version + `shared` catalog + security-floor BOM per platform version** | Strongest. Your preference, plus enforcement of security floors across hundreds of repos. | One more artifact per platform version for the Platform team to publish. |
 | Published central catalogs imported with `from("com.company:jvm-v1-catalog:…")` | Good for uniformity | Teams lose local control, and adding one library needs a central release. Overrides are possible but awkward. |
 
 **[Recommendation] Hybrid.** Your preference is sound for this platform. Its two real drawbacks are handled as follows:
 
-1. **Cross-line accessor use.** A one-line CI lint fails the build if `functions/jvm-v1/**` references `jvmV2Libs` or the reverse. Guards 4 and 5 in 7.4 catch the consequences anyway, because 25-level bytecode cannot reach a 21 classpath.
-2. **Duplicated entries.** This is intentional: the same library on two lines is two decisions. Renovate updates both files in one PR when a security fix applies to both.
+1. **Cross-version accessor use.** A one-line CI lint fails the build if `functions/jvm-v1/**` references `jvmV2Libs` or the reverse. Guards 4 and 5 in 7.4 catch the consequences anyway, because 25-level bytecode cannot reach a 21 classpath.
+2. **Duplicated entries.** This is intentional: the same library on two platform versions is two decisions. Renovate updates both files in one PR when a security fix applies to both.
 
 How the hybrid works:
 
-- **`gradle/jvm-v1.versions.toml` and `gradle/jvm-v2.versions.toml`** hold every dependency version for the line, plus the line's corporate plugin and Error Prone versions. These are the same files `build-logic` reads, so **one file per line governs both dependencies and plugins**.
-- **`gradle/shared.versions.toml`** holds only what `shared/` code needs, compiled at `--release 21`. `shared/settings.gradle.kts` declares it, plus the two line catalogs (used only for their `jdk` entry), from the same files.
+- **`gradle/jvm-v1.versions.toml` and `gradle/jvm-v2.versions.toml`** hold every dependency version for their platform version, plus the version of its platform plugin. These are the same files `build-logic` reads, so **one file per platform version governs both dependencies and plugins**.
+- **`gradle/shared.versions.toml`** holds only what `shared/` code needs, compiled at `--release 21`. `shared/settings.gradle.kts` declares it, plus the `jvm-v1` and `jvm-v2` catalogs (used only for their `jdk` entry), from the same files.
   - Rule: shared libraries depend on as little as possible, ideally only the JDK.
-  - **Overlap is the trap.** If a shared module and a line both use a library, Gradle's conflict resolution picks the *higher* version, and `platform()` only recommends a version; it does not stop the upgrade [G-PLATFORMS]. A jvm-v1 module could silently get a newer version from the shared catalog, so the line catalog would not be authoritative.
-  - [Recommendation] Forbid libraries in `shared.versions.toml` that also appear in a line catalog, and extend `catalog-lint` to check it. Where overlap is unavoidable, the function module declares the line version with `strictly`, which wins conflict resolution.
-  - Shared code is compiled for 21 but runs on 25 inside jvm-v2 functions. The `company.shared-library` convention therefore adds a `testOnJdk25` task (one per consuming line JDK) to `check`. [Verified, B16]: the same tests ran on JDK 21 and JDK 25.
-- **Per-line company platform (BOM), recommended from phase 3.** The Platform team publishes `com.company.platform:jvm-v1-platform` and `…jvm-v2-platform`. These are `java-platform` projects carrying **minimum (floor) versions** for CVE-relevant libraries. The line convention adds `implementation(platform(…))` automatically.
+  - **Overlap is the trap.** If a shared library and a platform version both use a library, Gradle's conflict resolution picks the *higher* version, and `platform()` only recommends a version; it does not stop the upgrade [G-PLATFORMS]. A jvm-v1 module could silently get a newer version from the shared catalog, so the jvm-v1 catalog would not be authoritative.
+  - [Recommendation] Forbid libraries in `shared.versions.toml` that also appear in the jvm-v1 or jvm-v2 catalog, and extend `catalog-lint` to check it. Where overlap is unavoidable, the function module declares the version from its own catalog with `strictly`, which wins conflict resolution.
+  - Shared code is compiled for 21 but runs on 25 inside jvm-v2 functions. The `company.shared-library` convention therefore adds a `testOnJdk25` task (one per JDK of a consuming platform version) to `check`. [Verified, B16]: the same tests ran on JDK 21 and JDK 25.
+- **Security-floor BOM per platform version, recommended from phase 3.** The Platform team publishes `com.company.platform:jvm-v1-platform` and `…jvm-v2-platform`. These are `java-platform` projects carrying **minimum (floor) versions** for CVE-relevant libraries. The convention plugin adds `implementation(platform(…))` automatically.
   - Floors use `platform()`, not `enforcedPlatform()`, which Gradle reserves for applications [G-PLATFORMS].
   - This lets Security raise a Netty floor across 6,000 modules with one release plus a Renovate bump.
 
@@ -469,12 +441,11 @@ How the hybrid works:
 |---|---|---|
 | Gradle | `gradle/wrapper/gradle-wrapper.properties` (with SHA-256) | Platform-driven Renovate wave |
 | Daemon JVM | `gradle/gradle-daemon-jvm.properties` | Platform |
-| JDK per line | `jdk = "21"` / `"25"` in the line catalog | Platform (a decision per line, not per module) |
-| Corporate plugin per line | Line catalog → `build-logic/conventions-jvm-vN/build.gradle.kts` | Renovate; owned by the plugin owners |
-| Error Prone per line | Line catalog | Renovate |
-| Libraries | Line catalog or shared catalog (modules never write versions) | Renovate / developers, reviewed by CODEOWNERS |
-| Security floors | Per-line company platform (phase 3) | Security / Platform |
-| Module version | `functions/<line>/<module>/gradle.properties` | **Only** the release orchestrator |
+| JDK per platform version | `jdk = "21"` / `"25"` in the jvm-v1 / jvm-v2 catalog | Platform (a decision per platform version, not per module) |
+| Platform plugin | `jvm-v1`/`jvm-v2` catalog → `build-logic/conventions-jvm-vN/build.gradle.kts` | Renovate; owned by the plugin owners |
+| Libraries | jvm-v1 / jvm-v2 catalog or shared catalog (modules never write versions) | Renovate / developers, reviewed by CODEOWNERS |
+| Security floors | Security-floor BOM per platform version (phase 3) | Security / Platform |
+| Module version | `functions/<platform>/<module>/gradle.properties` | **Only** the release orchestrator |
 
 ---
 
@@ -482,13 +453,13 @@ How the hybrid works:
 
 ### 10.1 Tag convention
 
-| Convention | Example | Line visible | Module unambiguous | Name stable across a line move | Precedent | Tooling fit |
+| Convention | Example | Platform version visible | Module unambiguous | Name stable across a platform-version move | Precedent | Tooling fit |
 |---|---|---|---|---|---|---|
-| T1 `<line>/<module>/v<semver>` | `jvm-v1/orders-api/v1.4.2` | In the name | Yes | No: the prefix changes at the MAJOR that moves the line, so lookups must glob `*/orders-api/v*` | Go modules use `<subdir>/vX.Y.Z` [GO-MOD] | Rulesets per line prefix; a ref `a/b` and a ref `a/b/c` cannot coexist [GIT-REFFMT] |
+| T1 `<platform>/<module>/v<semver>` | `jvm-v1/orders-api/v1.4.2` | In the name | Yes | No: the prefix changes at the MAJOR that moves the platform version, so lookups must glob `*/orders-api/v*` | Go modules use `<subdir>/vX.Y.Z` [GO-MOD] | Rulesets per platform prefix; a ref `a/b` and a ref `a/b/c` cannot coexist [GIT-REFFMT] |
 | T2 `<module>/v<semver>` | `orders-api/v1.4.2` | Annotation only | Yes | Yes | Go | Same ref-hierarchy constraint as T1 |
 | T3 `<module>-v<semver>` | `orders-api-v1.4.2` | No | No: a module named `api-v2` makes `api-v2-v1.0.0` ambiguous | Yes | release-please default [RP-MANIFEST] | Fine |
 | **T4 `<module>@<semver>` (chosen)** | `orders-api@1.4.2` | Annotation only | **Yes**: `@` cannot appear in a module name | **Yes** | npm monorepo tools (Lerna/Changesets; [Assumption], format not confirmed from primary docs) | `@` is legal in a ref; `@{` and a lone `@` are not [GIT-REFFMT] |
-| T5 Version carries the line, `1.4.2+jdk21` or `1.4.2-jdk21` | — | — | — | — | — | **Rejected.** SemVer ignores `+build` metadata for precedence, so `1.4.2+jdk21` and `1.4.2+jdk25` are equal. A pre-release suffix sorts *below* `1.4.2` [SEMVER]. |
+| T5 Version carries the platform version, `1.4.2+jdk21` or `1.4.2-jdk21` | — | — | — | — | — | **Rejected.** SemVer ignores `+build` metadata for precedence, so `1.4.2+jdk21` and `1.4.2+jdk25` are equal. A pre-release suffix sorts *below* `1.4.2` [SEMVER]. |
 
 **Decision: T4, `<module>@<MAJOR>.<MINOR>.<PATCH>`**, as annotated tags signed by the release bot. Only function modules are tagged; shared libraries are not released, so they have no tags. Reasons:
 
@@ -497,13 +468,13 @@ How the hybrid works:
 - **Flat.** There is no `/`, so git's ref-hierarchy constraint (T1, T2) never applies.
 - **Familiar** from JavaScript monorepo tooling, and short in release notes and chat.
 
-**Trade-off: the JVM line is not in the tag name.** The original requirement asked for the line to be visible. With T4 it is recorded in the **tag annotation** (`line=`, `jdk=`) and in the module's folder at the tagged commit, both immutable. Audits read it with one command: `git for-each-ref 'refs/tags/*@*' --format='%(refname:short) %(contents)'` prints every release tag with its annotation. [Recommendation] The release index (CHANGELOG and Artifactory properties) also records the line per release.
+**Trade-off: the platform version is not in the tag name.** The original requirement asked for the platform version to be visible. With T4 it is recorded in the **tag annotation** (`platform=`, `jdk=`) and in the module's folder at the tagged commit, both immutable. Audits read it with one command: `git for-each-ref 'refs/tags/*@*' --format='%(refname:short) %(contents)'` prints every release tag with its annotation. [Recommendation] The release index (CHANGELOG and Artifactory properties) also records the platform version per release.
 
 Tag annotation (machine-readable):
 
 ```text
 module=orders-api
-line=jvm-v1
+platform=jvm-v1
 jdk=21
 version=1.5.0
 artifact=com.company.orders:orders-api:1.5.0
@@ -517,7 +488,7 @@ Other tag namespaces, created only by bots: `migration/<module>/baseline` (17.2)
 
 | Item | Role | Owner |
 |---|---|---|
-| `functions/<line>/<module>/gradle.properties` → `version=` | **The single source of truth**: the version of the last release on this branch | Written only by the release orchestrator; module owners approve the release PR (CODEOWNERS) |
+| `functions/<platform>/<module>/gradle.properties` → `version=` | **The single source of truth**: the version of the last release on this branch | Written only by the release orchestrator; module owners approve the release PR (CODEOWNERS) |
 | Signed annotated tag | Immutable *record* of a release, created from the source of truth | Release bot |
 | Artifactory release repository | Immutable *copy* of the published bytes | CI release identity |
 
@@ -535,9 +506,9 @@ In a monorepo with independent module versions, a repo-wide `maintenance/1.4.x` 
 
 | Option | Pattern | Example | Pros | Cons |
 |---|---|---|---|---|
-| **B1 (recommended)** | `maintenance/<module>/<MAJOR>.<MINOR>.x` | `maintenance/orders-api/1.4.x` | Short; module names are unique (enforced); stable when the module later changes line; maps 1:1 to a patch stream and to the tag stem `orders-api@1.4.*` | Line not visible in the branch name (it is in every tag annotation) |
-| B2 | `maintenance/<line>/<module>/<MAJOR>.<MINOR>.x` | `maintenance/jvm-v1/orders-api/1.4.x` | Line visible; rulesets per line | Longer; redundant with the annotation |
-| B3 | `maintenance/<line>/<YYYY.MM>` (train per line) | `maintenance/jvm-v1/2026.12` | Few branches | Breaks independent versioning; patches unrelated modules |
+| **B1 (recommended)** | `maintenance/<module>/<MAJOR>.<MINOR>.x` | `maintenance/orders-api/1.4.x` | Short; module names are unique (enforced); stable when the module later changes platform version; maps 1:1 to a patch stream and to the tag stem `orders-api@1.4.*` | Platform version not visible in the branch name (it is in every tag annotation) |
+| B2 | `maintenance/<platform>/<module>/<MAJOR>.<MINOR>.x` | `maintenance/jvm-v1/orders-api/1.4.x` | Platform version visible; rulesets per platform version | Longer; redundant with the annotation |
+| B3 | `maintenance/<platform>/<YYYY.MM>` (train per platform version) | `maintenance/jvm-v1/2026.12` | Few branches | Breaks independent versioning; patches unrelated modules |
 | B4 | Patch from `main` with a hotfix flag | — | No branches | **Violates policy** |
 
 **[Recommendation] B1**, together with these rules:
@@ -553,7 +524,7 @@ In a monorepo with independent module versions, a repo-wide `maintenance/1.4.x` 
   - On `main` the bump is `max(MINOR, conventional-commit bump)`. A breaking change gives MAJOR; everything else, `fix:` included, gives MINOR.
   - PATCH releases from `main` are impossible by construction.
 - **Feature branches:** `feature/<ticket>-…` or `fix/<ticket>-…`. They never publish; their CI runs with remote-cache read-only.
-- **End of life:** a maintenance branch is locked by a ruleset, not deleted, when its line is EOL. Tags stay.
+- **End of life:** a maintenance branch is locked by a ruleset, not deleted, when its release line reaches end of life. Tags stay.
 
 **Branch protection with GitHub rulesets** [GH-RULESETS][GH-RULES-AVAIL]:
 
@@ -586,10 +557,10 @@ In a monorepo with independent module versions, a repo-wide `maintenance/1.4.x` 
    Apply branch policy (10.3): main = max(MINOR, computed); maintenance = PATCH or fail.
 3. Open or update ONE release PR: bump each module's gradle.properties + CHANGELOG.md
 4. When the release PR merges: for each bumped module, create a signed annotated tag
-   <m>@<version> (annotation as 10.1, line taken from the module's folder) at the merge commit.
+   <m>@<version> (annotation as 10.1, platform version taken from the module's folder) at the merge commit.
 5. Each tag push triggers the publish job for that tag:
      check tag version == gradle.properties at the tag
-     ./gradlew :functions:<line>:<m>:publish -Pcompany.release=true    (<line> = folder at the tag)
+     ./gradlew :functions:<platform>:<m>:publish -Pcompany.release=true    (<platform> = folder at the tag)
    Re-runnable: Artifactory refuses redeploys to the release repo, so "already present with the
    same checksum" counts as success; a tag without an artifact is detected nightly and re-published.
 ```
@@ -598,7 +569,7 @@ Tools evaluated as the engine:
 
 | Tool | Status (Dec 2026) | Fit | Gap |
 |---|---|---|---|
-| release-please (manifest mode) | v17.12.0, active [RP] | Per-path components, release PRs, `extra-files`, configurable `tag-separator` [RP-SCHEMA]; versioning strategies include `always-bump-minor` and `always-bump-patch` [RP-CUSTOMIZING] | No fingerprint-based candidates. [Verified] `always-bump-minor` is documented only as "Always bump minor version", so it cannot express "MAJOR on breaking, else MINOR"; the orchestrator must compute that. Its manifest file would be a second source of truth. A line move needs a manual bootstrap. |
+| release-please (manifest mode) | v17.12.0, active [RP] | Per-path components, release PRs, `extra-files`, configurable `tag-separator` [RP-SCHEMA]; versioning strategies include `always-bump-minor` and `always-bump-patch` [RP-CUSTOMIZING] | No fingerprint-based candidates. [Verified] `always-bump-minor` is documented only as "Always bump minor version", so it cannot express "MAJOR on breaking, else MINOR"; the orchestrator must compute that. Its manifest file would be a second source of truth. A platform-version move needs a manual bootstrap. |
 | axion-release-plugin | v1.21.5, active [AXION] | Tag-derived versions, per-module prefix, `fallbackPrefixes` for migration, a `monorepo {}` block in code | Version comes from tags, not a file. Monorepo mode is thinly documented. |
 | JReleaser | v1.27.0 [JRELEASER] | Strong publishing and announcing | Per-module monorepo tagging not confirmed |
 | semantic-release | v26, npm-centric; monorepo issue #193 still open [SEMREL] | Poor | — |
@@ -630,14 +601,14 @@ sequenceDiagram
 
 ### 10.6 Moving a module from jvm-v1 to jvm-v2
 
-[Recommendation] Moving lines is a **MAJOR** version, because the runtime contract changes.
+[Recommendation] Moving a module to another platform version is a **MAJOR** version, because the runtime contract changes.
 
 1. `git mv functions/jvm-v1/orders-api functions/jvm-v2/orders-api`.
 2. Change `id("company.function.jvm-v1")` to `id("company.function.jvm-v2")`, and change `jvmV1Libs` to `jvmV2Libs`.
 3. Fix the code for the new library versions, for example Vert.x 3 to 5.
-4. The release PR gives `2.0.0`, tagged `orders-api@2.0.0` with `line=jvm-v2` in its annotation.
+4. The release PR gives `2.0.0`, tagged `orders-api@2.0.0` with `platform=jvm-v2` in its annotation.
 
-- The last jvm-v1 release, `orders-api@1.9.3`, stays patchable. Cut `maintenance/orders-api/1.9.x` from it. In that branch the module still lives under `functions/jvm-v1/`, so its patches are built with JDK 21 and their annotations say `line=jvm-v1`.
+- The last jvm-v1 release, `orders-api@1.9.3`, stays patchable. Cut `maintenance/orders-api/1.9.x` from it. In that branch the module still lives under `functions/jvm-v1/`, so its patches are built with JDK 21 and their annotations say `platform=jvm-v1`.
 - The tag stem does not change at the move, so the orchestrator's lookup (`orders-api@*` among tags reachable from HEAD, 10.4 step 0) needs no special case.
 - Maven coordinates do not change (`com.company.orders:orders-api`), because `group` comes from `company.group`, not from the path.
 
@@ -653,9 +624,9 @@ orders-api@1.4.0
 orders-api@1.4.1          ← migrated from the old orders-api repo (was v1.4.1)
 orders-api@1.4.2          ← migrated (last release before import)
 orders-api@1.5.0
-orders-api@1.9.3          ← last JDK 21 release (annotation: line=jvm-v1)
-orders-api@1.9.4          ← patch from maintenance/orders-api/1.9.x after the move (line=jvm-v1)
-orders-api@2.0.0          ← moved to JDK 25: MAJOR (line=jvm-v2)
+orders-api@1.9.3          ← last JDK 21 release (annotation: platform=jvm-v1)
+orders-api@1.9.4          ← patch from maintenance/orders-api/1.9.x after the move (platform=jvm-v1)
+orders-api@2.0.0          ← moved to JDK 25: MAJOR (platform=jvm-v2)
 pricing-engine@1.0.0
 
 $ git tag -l 'migration/*' 'legacy/*'
@@ -681,7 +652,7 @@ There are no tags for shared libraries: they are not released.
 3. Release PR: two MINOR releases (on `main`). Tags `module-a@1.5.0` and `module-b@0.10.0`.
 4. A **build-logic refactor that does not change bytes**, such as renaming a function, gives *no* fingerprint change ([Verified, B13]), so it triggers no releases.
 5. A change in `shared/common-lib` changes the fingerprint of every function that bundles it ([Verified, B13], re-run with `shared/` as an included build). Shared libraries have no release of their own, so the release PR bumps the four consuming functions.
-6. **Known limits of the fingerprint:** it covers the jar and the runtime classpath, not the POM or Gradle module metadata (scopes, exclusions) or extra archives such as a distribution zip. It fails on directory inputs. [Recommendation] In phase 0, extend it to the published files (jar, POM and module file, with the version normalised), and require plugin contract item 8.
+6. **Known limits of the fingerprint:** it covers the jar and the runtime classpath, not the POM or Gradle module metadata (scopes, exclusions) or extra archives such as a distribution zip. It fails on directory inputs. [Recommendation] In phase 0, extend it to the published files (jar, POM and module file, with the version normalised), and require plugin contract item 5.
 
 **Example C: a patch on a maintenance branch.**
 
@@ -699,19 +670,18 @@ There are no tags for shared libraries: they are not released.
 | Full local build | `./gradlew build` | Configuration cache, parallel, build cache. A second run takes about 1 s (B9). |
 | One module | `./gradlew :functions:jvm-v1:orders-api:build` | |
 | Shared libraries | `./gradlew :shared:checkAll` or `./gradlew :shared:common-lib:check` | Tasks of the included build are addressed from the root build [G-COMP]. Root `./gradlew build` runs them too, because root `check` depends on `:shared:checkAll`. [Verified, B14/B16] To build everything a shared change affects, run the full `./gradlew build`; the cache keeps unaffected work cheap. |
-| One line only | `./gradlew -p functions/jvm-v1 build` | Task-name selection across every jvm-v1 project. **Do not** write `:functions:jvm-v1:build`: the parent project has no `build` task, and Gradle silently abbreviation-matches it to `buildEnvironment`. [Verified] |
+| One platform version only | `./gradlew -p functions/jvm-v1 build` | Task-name selection across every jvm-v1 project. **Do not** write `:functions:jvm-v1:build`: the parent project has no `build` task, and Gradle silently abbreviation-matches it to `buildEnvironment`. [Verified] |
 | Release fingerprint | `./gradlew releaseFingerprint` | Writes `build/release/fingerprint.txt` per function |
-| Publish (CI only, from a tag build) | `./gradlew :functions:<line>:<m>:publish -Pcompany.release=true` | Corporate plugin's `artifactory` repository; credentials from the environment. [Verified, B15] Coordinates `com.company.orders:<module>`. Shared libraries are never published; see the last publishing rule below. |
+| Publish (CI only, from a tag build) | `./gradlew :functions:<platform>:<m>:publish -Pcompany.release=true` | The platform plugin's existing publish task. [Verified, B15] Coordinates `com.company.orders:<module>`. Shared libraries are never published; see below. |
 | Isolated Projects trial | `./gradlew build -Dorg.gradle.isolated-projects=true` | Incubating; the skeleton passes (B9) |
 
-**Tests** run on the line toolchain automatically. Each `Test` task's `javaLauncher` follows `java.toolchain` [G-TOOLCHAINS]. The skeleton's tests assert `Runtime.version().feature()` equals 21 or 25 (B1).
+**Tests** run on the platform version's toolchain automatically. Each `Test` task's `javaLauncher` follows `java.toolchain` [G-TOOLCHAINS]. The skeleton's tests assert `Runtime.version().feature()` equals 21 or 25 (B1).
 
-**Publishing** rules:
+**Publishing** stays with the platform plugins, which already publish to Artifactory. The monorepo decides only when it runs and with which version:
 
-- Only the corporate plugin's publication is used.
-- The convention never adds repositories at project level; `FAIL_ON_PROJECT_REPOS` would reject them anyway.
+- Publishing runs only in a build of a release tag, with `-Pcompany.release=true` (10.4 step 5).
 - The artifactId is the module name, which is unique by guard. The groupId is `company.group` in the root `gradle.properties` (Q4 covers the company policy for its value).
-- Shared libraries are **not published** (out of scope). The function's deployable must therefore contain them, and its published metadata must not list them (plugin contract item 10). [Verified, B15] The stand-in plugin's POM and module file still list `monorepo.shared:common-lib` without a version; the real corporate plugins must not (Q10).
+- Shared libraries are **not published** (out of scope). The function's deployable must therefore contain them, and its published metadata must not list them (plugin contract item 7). [Verified, B15] The stand-in plugin's POM and module file still list `monorepo.shared:common-lib` without a version; the real platform plugins must not (Q10).
 
 ---
 
@@ -723,9 +693,9 @@ There are no tags for shared libraries: they are not released.
 
 | Layer | Mechanism | What it saves |
 |---|---|---|
-| 1. Gradle up-to-date checks and remote build cache | Always on. Unaffected modules' tasks are `UP-TO-DATE` or `FROM-CACHE` | Execution time. [Verified] B11: after `clean`, 13 tasks came from cache and 48 were up to date. B12: a catalog bump re-ran only the affected line's tests. |
+| 1. Gradle up-to-date checks and remote build cache | Always on. Unaffected modules' tasks are `UP-TO-DATE` or `FROM-CACHE` | Execution time. [Verified] B11: after `clean`, 13 tasks came from cache and 48 were up to date. B12: a catalog bump re-ran only the affected platform version's tests. |
 | 2. Compile avoidance | Gradle recompiles dependents only when the ABI changes | Compile time. [Verified] B12 |
-| 3. Path-scoped task selection (optional; consider above ~150 modules) | `git diff --name-only $BASE...HEAD` → map paths to projects. `shared/*` changes select every function of the domain (later: only the consumers, from a dependency report); `gradle/*.toml` or `build-logic/*` changes select the whole line or all lines | Configuration time and cache-lookup overhead in very large repos |
+| 3. Path-scoped task selection (optional; consider above ~150 modules) | `git diff --name-only $BASE...HEAD` → map paths to projects. `shared/*` changes select every function of the domain (later: only the consumers, from a dependency report); `gradle/*.toml` or `build-logic/*` changes select one platform version or both | Configuration time and cache-lookup overhead in very large repos |
 | 4. Develocity Predictive Test Selection (optional, licensed) | Selects relevant tests from history | Test time [DV-PTS] |
 
 - [Verified] Gradle has no built-in "affected modules" feature.
@@ -822,7 +792,7 @@ jobs:
 | **Number of monorepos** | Estimated a few hundred, from about 6,000 function repositories plus the domains' shared-library repositories. Each is identical in shape, so every central tool works across all of them. |
 | **Gradle upgrades** | One company Gradle version. Platform validates a new release on the skeleton and its Appendix B suite, then Renovate opens wrapper PRs in waves (10% → 50% → 100%). Window: N-1 minor. |
 | **Convention plugin upgrades** | Published plugins from phase 3. One version bump per repo, also by Renovate. |
-| **Catalog and security floors** | Per-line platform BOM (9.2): one release raises the floor everywhere. |
+| **Catalog and security floors** | Security-floor BOM per platform version (9.2): one release raises the floor everywhere. |
 | **Central compliance** | Org-level rulesets (Team or Enterprise), the reusable CI workflow, `wrapper-validation`, and a nightly "drift report" that checks each monorepo against the template. |
 | **Cache infrastructure** | Domain-partitioned remote cache repositories with quotas. CDN or replicated nodes if latency matters (Develocity build cache nodes are an option [G-CACHE]). |
 | **Developer machine** | Daemon 21; `vfs.watch` on by default [G-BUILD-ENV]; configuration cache. A warm build of the skeleton takes about 1 s. |
@@ -840,7 +810,7 @@ jobs:
 | Dependency confusion | `exclusiveContent { forRepository { artifactory-internal }; filter { includeGroupByRegex("com\\.company.*") } }` | [Verified] API [G-REPO-FILTER]. `includeGroup` alone is "not exclusive". |
 | Dependency verification | `gradle/verification-metadata.xml` with **sha256** for all configurations, including plugins and build-logic; PGP optional | [Verified] mechanism [G-DEP-VERIFY]. [Recommendation] sha256 first: PGP adds key-management burden, and a valid signature does not prove a trustworthy signer. |
 | Dependency locking | **Not** adopted by default. Catalog versions are exact and platforms set floors; add locking only for modules with dynamic versions | [Recommendation] [G-LOCKING] |
-| Artifactory credentials | `credentials(PasswordCredentials::class)` in the corporate plugin's repository named `artifactory` → properties `artifactoryUsername`/`artifactoryPassword` | [Verified] [G-SECURE-REPOS]. Supplying them as `ORG_GRADLE_PROJECT_artifactoryUsername` env vars is [Assumption], standard Gradle project-property behaviour that docs do not tie to credentials explicitly. Prefer short-lived CI tokens (OIDC federation), [Assumption] on your Artifactory edition. |
+| Artifactory credentials | Unchanged: handled by the platform plugins' existing publish logic | — |
 | Who can publish | The release repository accepts deploys only from the release CI identity. Developers have read access only | [Recommendation] |
 | Build-cache poisoning | Read-only cache credential for PR jobs and developers; write credential only for push builds on protected branches; push decided by exact `GRADLE_CACHE_PUSH == "true"` | [Verified] client side (B18); server-side split is [Recommendation] |
 | Tag integrity | Signed annotated tags by the release bot; a tag ruleset restricts creation, update and deletion to the bot | [Verified] mechanisms [GIT-TAG][GH-RULESETS] |
@@ -850,9 +820,9 @@ jobs:
 
 ## 15. Alternatives considered
 
-Scores run from 1 (poor) to 5 (excellent). All options assume the same corporate plugins.
+Scores run from 1 (poor) to 5 (excellent). All options assume the same platform plugins.
 
-| Criterion (weight) | **A. Domain build: functions multi-project build + `shared/` included build + `build-logic` per-line plugins (chosen)** | B. Single build + `buildSrc` | C. Composite: one build per line + `shared` build, root aggregates | D. Separate repo per JVM line per domain | E. Status quo: repo per module |
+| Criterion (weight) | **A. Domain build: functions multi-project build + `shared/` included build + `build-logic` plugins per platform version (chosen)** | B. Single build + `buildSrc` | C. Composite: one build per platform version + `shared` build, root aggregates | D. Separate repo per platform version per domain | E. Status quo: repo per module |
 |---|---|---|---|---|---|
 | Build performance (15%) | 5 | 3: any `buildSrc` change invalidates everything [G-BP-STRUCT] | 4 | 4 | 3: no cross-module cache reuse, per-repo overhead |
 | Configuration-cache compatibility (10%) | 5 (verified) | 5 | 4: more moving parts across builds | 5 | 4 |
@@ -866,21 +836,21 @@ Scores run from 1 (poor) to 5 (excellent). All options assume the same corporate
 
 **Sensitivity.** [Recommendation] If "JDK and plugin isolation" is weighted 25% (taking 5% each from IDE and migration effort), the totals become A 4.60, B 3.75, C 3.90, D 3.75, E 3.00. A still leads; C moves to second. Scores are the authors' judgement, informed by the evidence cited in each cell. Option E's build performance could fairly be argued at 4 (tiny single builds); that does not change the ranking.
 
-Option A already uses an included build for `shared/`, because shared code is not published. Its scores include that cost: one extra settings file that re-declares repositories and catalogs. Option C goes further and makes each JVM line its own build too.
+Option A already uses an included build for `shared/`, because shared code is not published. Its scores include that cost: one extra settings file that re-declares repositories and catalogs. Option C goes further and makes each platform version its own build too.
 
 **C. Composite build: the closest alternative.**
 
 - *Pros:*
-  - Catalogs can be truly scoped per line.
-  - A build failure in one line cannot block configuring the other.
+  - Catalogs can be truly scoped per platform version.
+  - A build failure in one platform version cannot block configuring the other.
 - *Cons:*
   - Three settings files that drift.
   - Repositories and cache configuration are duplicated, because included builds do not share configuration [G-COMP].
   - Root-level aggregate tasks must be wired by hand.
   - IDE ergonomics are weaker.
-- *Revisit if* cross-line catalog misuse becomes a real incident class despite the lint.
+- *Revisit if* catalog misuse across platform versions becomes a real incident class despite the lint.
 
-**D. Separate repos per line.**
+**D. Separate repos per platform version.**
 
 - *Pros:* the strongest isolation.
 - *Cons:*
@@ -896,7 +866,7 @@ Option A already uses an included build for `shared/`, because shared code is no
 | Configuration-cache compatibility (10%) | 5 | 5 | 5 | 5 |
 | IDE experience (10%) | 5 | 5 | 4: sources via the published sources jar | 2: submodule friction |
 | CI cost (15%) | 3 | 4 | 5 | 3: extra checkout and sync |
-| JDK and plugin isolation (15%) | 2: one classpath | 5: one project per line (B3) | 5: same structure | 5 |
+| JDK and plugin isolation (15%) | 2: one classpath | 5: one project per platform version (B3) | 5: same structure | 5 |
 | Version-management overhead (10%) | 3 | 3: copies drift | 5: one version bump | 3: hidden pin |
 | Migration effort (10%) | 4 | 5 | 3: needs a publishing pipeline | 3 |
 | Governance at scale (15%) | 1 | 2: hundreds of diverging copies | 5 | 3 |
@@ -911,21 +881,20 @@ Decision: in-repo `build-logic` for the pilot and phase 2 (fast iteration); publ
 | # | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|---|
 | R1 | A jvm-v1 module uses a `jvmV2Libs` accessor (all catalogs are visible) | Medium | Medium | CI catalog lint; JVM attribute (B8) and `--release` (B6) catch the consequences |
-| R2 | Corporate plugins are not configuration-cache compatible, or are compiled for Java 25 | Medium | High | Plugin contract (8.4); pilot gate; stand-ins prove the integration pattern |
-| R3 | Error Prone regression specific to JDK 25 | Low | Medium | Per-line Error Prone version; pin the jvm-v2 line independently |
-| R4 | Incubating APIs change (`gradle.lifecycle`, Isolated Projects) | Medium | Low | Isolated Projects stays optional; the `afterProject` guard is ~10 lines and replaceable; the Appendix B suite runs on every Gradle upgrade |
-| R5 | Sibling-classloader isolation changes in a future Gradle | Low | High | Test B3 in Platform's upgrade suite. Fallback: the composite variant (C) for lines whose plugins conflict. |
-| R6 | A large `shared/` library destroys cache efficiency | High | Medium | Keep `shared/` small and split by concern; fingerprints make the blast radius visible; cache telemetry alerts |
-| R7 | History import makes repos huge (binaries, LFS) | Medium | Medium | Size gate in the migration tool; snapshot import option for repos over 1 GB (17.3) |
-| R8 | Old SHAs referenced by provenance or SBOM break after rewrite | High | Low | Keep the old repo archived and read-only; record the old→new SHA map in the migration report; the tag annotation keeps `migrated-from=` |
-| R9 | Release orchestrator becomes a bottleneck or single point of failure | Medium | High | Stateless, idempotent, re-runnable; a manual break-glass runbook with a two-person rule |
-| R10 | Vert.x 3.9 is EOL, with CVE exposure on jvm-v1 | High | High | Not caused by this ADR, but the per-line catalog and platform make the CVE floor and eventual migration (10.6) tractable. Track jvm-v1 retirement. |
-| R11 | Rulesets drift across hundreds of repos | Low | Medium | Organisation rulesets (Team and Enterprise) [GH-ORG-RULESETS-TEAM]; drift report |
-| R13 | Maintenance branches freeze an old wrapper or plugins (missing security fixes) | Medium | High | Bot forward-ports platform files (10.3); drift report |
-| R14 | Remote cache poisoning from PR builds | Low | High | Read-only PR credential; exact-match push flag (12.2) |
-| R15 | Published function metadata references the unpublished `monorepo.shared:*` libraries (seen in B15 with the stand-in plugin) | High until fixed | High | Plugin contract item 10; pilot exit criterion; Q10 |
-| R16 | Shared-library tests skipped because a root build does not run included-build tasks by itself | Low | Medium | Root `check` depends on `:shared:checkAll` (verified, B16); CI runs `./gradlew build` |
-| R12 | Transient Kotlin DSL compilation failure on first-ever configuration of nested included builds (seen once in B2; passed on retry) | Low | Low | Retry once in CI; report upstream if reproducible |
+| R2 | Platform plugins are not configuration-cache compatible, or are compiled for Java 25 | Medium | High | Plugin contract (8.3); pilot gate; stand-ins prove the integration pattern |
+| R3 | Incubating APIs change (`gradle.lifecycle`, Isolated Projects) | Medium | Low | Isolated Projects stays optional; the `afterProject` guard is ~10 lines and replaceable; the Appendix B suite runs on every Gradle upgrade |
+| R4 | Sibling-classloader isolation changes in a future Gradle | Low | High | Test B3 in Platform's upgrade suite. Fallback: the composite variant (C) for platform versions whose plugins conflict. |
+| R5 | A large `shared/` library destroys cache efficiency | High | Medium | Keep `shared/` small and split by concern; fingerprints make the blast radius visible; cache telemetry alerts |
+| R6 | History import makes repos huge (binaries, LFS) | Medium | Medium | Size gate in the migration tool; snapshot import option for repos over 1 GB (17.2) |
+| R7 | Old SHAs referenced by provenance or SBOM break after rewrite | High | Low | Keep the old repo archived and read-only; record the old→new SHA map in the migration report; the tag annotation keeps `migrated-from=` |
+| R8 | Release orchestrator becomes a bottleneck or single point of failure | Medium | High | Stateless, idempotent, re-runnable; a manual break-glass runbook with a two-person rule |
+| R9 | Vert.x 3.9 is EOL, with CVE exposure on jvm-v1 | High | High | Not caused by this ADR, but the jvm-v1 catalog and security-floor BOM make the CVE floor and eventual migration (10.6) tractable. Track jvm-v1 retirement. |
+| R10 | Rulesets drift across hundreds of repos | Low | Medium | Organisation rulesets (Team and Enterprise) [GH-ORG-RULESETS-TEAM]; drift report |
+| R11 | Transient Kotlin DSL compilation failure on first-ever configuration of nested included builds (seen once in B2; passed on retry) | Low | Low | Retry once in CI; report upstream if reproducible |
+| R12 | Maintenance branches freeze an old wrapper or plugins (missing security fixes) | Medium | High | Bot forward-ports platform files (10.3); drift report |
+| R13 | Remote cache poisoning from PR builds | Low | High | Read-only PR credential; exact-match push flag (12.2) |
+| R14 | Published function metadata references the unpublished `monorepo.shared:*` libraries (seen in B15 with the stand-in plugin) | High until fixed | High | Plugin contract item 7; pilot exit criterion; Q10 |
+| R15 | Shared-library tests skipped because a root build does not run included-build tasks by itself | Low | Medium | Root `check` depends on `:shared:checkAll` (verified, B16); CI runs `./gradlew build` |
 
 ---
 
@@ -935,9 +904,9 @@ Decision: in-repo `build-logic` for the pilot and phase 2 (fast iteration); publ
 
 | Phase | Scope | Deliverables | Exit criteria |
 |---|---|---|---|
-| **0. Foundations** (6–8 weeks) | Platform team | Template repo (this skeleton); stand-ins replaced by the real corporate plugins; migration tool; release orchestrator v0; rulesets; CI images with JDK 21 and 25; remote cache repositories | Appendix B suite green with the real plugins; one dry-run migration of 10 repos |
-| **1. Pilot** (6 weeks) | 2 domains: one mostly jvm-v1, one with jvm-v2; about 20–40 source repos including their shared libraries | Two production domain monorepos | Every module released at least once from the monorepo; each deployed artifact contains its shared libraries and no published metadata references `monorepo.shared:*`; one maintenance patch released; one line move (v1→v2) done; PR task avoidance ≥ 80%; no Sev-2 incidents |
-| **2. Early adopters** (1 quarter) | About 10% of domains | Published convention plugins and settings plugin; per-line platform BOMs; drift report | Template drift report clean; median PR time ≤ the old per-repo median |
+| **0. Foundations** (6–8 weeks) | Platform team | Template repo (this skeleton); stand-ins replaced by the real platform plugins; migration tool; release orchestrator v0; rulesets; CI images with JDK 21 and 25; remote cache repositories | Appendix B suite green with the real plugins; one dry-run migration of 10 repos |
+| **1. Pilot** (6 weeks) | 2 domains: one mostly jvm-v1, one with jvm-v2; about 20–40 source repos including their shared libraries | Two production domain monorepos | Every module released at least once from the monorepo; each deployed artifact contains its shared libraries and no published metadata references `monorepo.shared:*`; one maintenance patch released; one platform-version move (v1→v2) done; PR task avoidance ≥ 80%; no Sev-2 incidents |
+| **2. Early adopters** (1 quarter) | About 10% of domains | Published convention plugins and settings plugin; security-floor BOMs per platform version; drift report | Template drift report clean; median PR time ≤ the old per-repo median |
 | **3. Waves** (2–4 quarters) | Remaining domains | Self-service migration | Wave defect rate below threshold; per-wave go/no-go |
 | **4. Decommission** | Old repos | Archive; README pointer; redirect notes | No pipeline in an old repo has run for 90 days |
 
@@ -987,7 +956,7 @@ git merge --allow-unrelated-histories orders-api/main -m "Import orders-api with
 | `release-2019-03`, `rc-…` | `legacy/orders-api/release-2019-03` | Preserved but outside the release namespace |
 | Old repository tags | Unchanged in the archived repo | Provenance: old SHAs stay resolvable there |
 
-- T4 tag names carry no line, so imported tags need no line decision. The tool re-creates each imported tag as an annotated tag with `migrated-from=<repo>@<old-sha>` and **no** `line=` entry, because the historical JDK is not known reliably. If audit requires it, the tool can add the JDK found in the old build file (Q5).
+- T4 tag names carry no platform version, so imported tags need no platform-version decision. The tool re-creates each imported tag as an annotated tag with `migrated-from=<repo>@<old-sha>` and **no** `platform=` entry, because the historical JDK is not known reliably. If audit requires it, the tool can add the JDK found in the old build file (Q5).
 - The new tags point to **rewritten** commits, so their SHAs differ. The migration tool writes an `old-sha → new-sha` map into `migration/<module>.json`.
 
 **History options:**
@@ -1028,7 +997,7 @@ git merge --allow-unrelated-histories orders-api/main -m "Import orders-api with
 - CI cost tracks the change. Catalog and build-logic changes release only modules whose bytes change.
 - Teams can move modules from JDK 21 to 25 one at a time, while patch streams for JDK 21 continue.
 - Security floors and Gradle upgrades can be rolled out centrally.
-- A library or platform-version bump is one change per domain, and a shared-library change is tested against every consumer before it merges.
+- A library or platform plugin bump is one change per domain, and a shared-library change is tested against every consumer before it merges.
 
 **Negative**
 
@@ -1039,11 +1008,11 @@ git merge --allow-unrelated-histories orders-api/main -m "Import orders-api with
 - More branches: one per maintained module and minor version.
 - `shared/settings.gradle.kts` repeats the repository and catalog declarations of the root settings (included builds share no configuration).
 - Shared libraries cannot be consumed outside the domain without a separate decision (Q11).
-- The JVM line is not in the tag name; audits read it from the tag annotation.
+- The platform version is not in the tag name; audits read it from the tag annotation.
 
 **Neutral**
 
-- Corporate plugins stay as they are; we add a contract (8.4).
+- Platform plugins stay as they are; we add a contract (8.3).
 - Gradle 10 will make the configuration cache the default; we already run with it.
 
 ---
@@ -1052,7 +1021,7 @@ git merge --allow-unrelated-histories orders-api/main -m "Import orders-api with
 
 | # | Question | Default assumed here | Owner |
 |---|---|---|---|
-| Q1 | Do the existing jvm-v1/jvm-v2 plugins meet the contract in 8.4 (bytecode level, configuration cache, toolchain, Error Prone wiring, credentials, Gradle Module Metadata)? | Yes, or fixable within phase 0 | Plugin owners |
+| Q1 | Do the existing jvm-v1/jvm-v2 plugins meet the contract in 8.3 (bytecode level, configuration cache, toolchain, reproducible archives, Gradle Module Metadata, bundling of shared libraries)? | Yes, or fixable within phase 0 | Plugin owners |
 | Q2 | CI platform and runners (GitHub Actions? Jenkins?) | GitHub Actions, self-hosted images | CI platform |
 | Q3 | GitHub plan (org rulesets need Team or Enterprise) and availability of immutable releases | Team or Enterprise | Dev productivity |
 | Q4 | Maven `groupId` policy per domain, and whether artifactIds must stay identical to the old repos | Same coordinates as today | Architecture |
@@ -1060,9 +1029,9 @@ git merge --allow-unrelated-histories orders-api/main -m "Import orders-api with
 | Q6 | Develocity licence (Build Scans, Predictive Test Selection, Setup Cache for configuration cache)? | No; open-source features only | Platform |
 | Q7 | SBOM and provenance requirements for published functions | Out of scope; follow-up ADR | Security |
 | Q8 | JDK vendor for CI images (Temurin, Zulu, Corretto…) | Temurin | Platform |
-| Q10 | How do the corporate plugins bundle `shared/` libraries into the deployable (shaded jar, Lambda zip with `lib/`) and keep `monorepo.shared:*` out of the published POM and module metadata (contract item 10)? | They already build a self-contained deployable; metadata fix in phase 0 | Plugin owners |
-| Q11 | Which shared libraries are used by more than one domain? Those stay in their own repositories and keep publishing, outside this ADR | Few; inventory in phase 0 | Architecture |
 | Q9 | Deployment target runtime for JDK 25 functions | If AWS Lambda: `java25` is a managed runtime since Nov 2025, and `java21`/`java25` deprecate on 30 Jun 2029 [AWS-RUNTIMES] | Runtime platform |
+| Q10 | How do the platform plugins bundle `shared/` libraries into the deployable (shaded jar, Lambda zip with `lib/`) and keep `monorepo.shared:*` out of the published POM and module metadata (contract item 7)? | They already build a self-contained deployable; metadata fix in phase 0 | Plugin owners |
+| Q11 | Which shared libraries are used by more than one domain? Those stay in their own repositories and keep publishing, outside this ADR | Few; inventory in phase 0 | Architecture |
 
 ---
 
@@ -1094,15 +1063,11 @@ Gradle documentation (docs.gradle.org/current unless a version is shown) and oth
 | G-CENTRAL-CAT-PLAT | Centralizing with catalogs and platforms: https://docs.gradle.org/current/userguide/centralizing_catalog_platform.html |
 | G-BP-STRUCT | Best practices: structuring builds: https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html |
 | G-BP-GENERAL | Best practices: general: https://docs.gradle.org/current/userguide/best_practices_general.html |
-| G-SHARING | Sharing build logic between subprojects: https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html |
 | G-ORG | Organizing Gradle projects: https://docs.gradle.org/current/userguide/organizing_gradle_projects.html |
 | G-COMP | Composite builds: https://docs.gradle.org/current/userguide/composite_builds.html |
-| G-PRECOMPILED | Precompiled script plugins: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html |
-| G-PLUGINS-INT | Using plugins (apply false, pluginManagement): https://docs.gradle.org/current/userguide/plugins_intermediate.html |
 | G-IP | Isolated Projects: https://docs.gradle.org/current/userguide/isolated_projects.html |
 | G-CC / G-CC-ENABLE | Configuration cache: https://docs.gradle.org/current/userguide/configuration_cache.html ; https://docs.gradle.org/current/userguide/configuration_cache_enabling.html |
 | G-BUILD-ENV | Build environment properties: https://docs.gradle.org/current/userguide/build_environment.html |
-| G-PERF | Improving performance: https://docs.gradle.org/current/userguide/performance.html |
 | G-CACHE | Build cache: https://docs.gradle.org/current/userguide/build_cache.html |
 | G-CACHE-USE | Build cache use cases: https://docs.gradle.org/current/userguide/build_cache_use_cases.html |
 | G-CACHE-CONCEPTS | Build cache concepts: https://docs.gradle.org/current/userguide/build_cache_concepts.html |
@@ -1111,13 +1076,8 @@ Gradle documentation (docs.gradle.org/current unless a version is shown) and oth
 | G-WRAPPER | Gradle wrapper: https://docs.gradle.org/current/userguide/gradle_wrapper.html |
 | G-CENTRAL-REPOS | Centralizing repositories: https://docs.gradle.org/current/userguide/centralizing_repositories.html |
 | G-REPO-FILTER | Filtering repository content: https://docs.gradle.org/current/userguide/filtering_repository_content.html |
-| G-SECURE-REPOS | Securing repositories (credentials): https://docs.gradle.org/current/userguide/securing_repositories.html |
 | G-DEP-VERIFY | Dependency verification: https://docs.gradle.org/current/userguide/dependency_verification.html ; https://docs.gradle.org/current/userguide/securing_dependencies.html |
 | G-LOCKING | Dependency locking: https://docs.gradle.org/current/userguide/dependency_locking.html |
-| EP-INSTALL | Error Prone installation: https://errorprone.info/docs/installation |
-| EP-REL / EP-243 | Error Prone releases: https://github.com/google/error-prone/releases ; v2.43.0: https://github.com/google/error-prone/releases/tag/v2.43.0 |
-| EP-CI | Error Prone CI matrix: https://github.com/google/error-prone/blob/master/.github/workflows/ci.yml |
-| EPG-README / EPG-REL | gradle-errorprone-plugin: https://github.com/tbroyer/gradle-errorprone-plugin ; releases: https://github.com/tbroyer/gradle-errorprone-plugin/releases |
 | VERTX-3916 | Vert.x 3.9.16 announcement: https://vertx.io/blog/eclipse-vert-x-3-9-16/ ; https://vertx.io/ |
 | ADOPTIUM / AZUL | https://adoptium.net/support/ ; https://www.azul.com/products/azul-support-roadmap/ |
 | AWS-RUNTIMES | AWS Lambda runtimes: https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html |
@@ -1140,46 +1100,9 @@ Gradle documentation (docs.gradle.org/current unless a version is shown) and oth
 
 ---
 
-## Appendix B: Verification log
-
-Environment: Gradle 9.9.4, macOS. Launcher JDK 25; daemon Zulu 21.0.9; toolchains Zulu 21 and OpenJDK 25.
-Tests B1–B14 were run by the authors. An independent reviewer re-ran B1, B3, B10 and the task-selection check. B15–B18 were added after the review. After `shared/` became an included build, B1, B4, B7–B10, B13–B16, B19 and B20 were re-run on 2026-12-14 with the results below.
-
-| Test | What | Result |
-|---|---|---|
-| B1 | `./gradlew build` on 2 jvm-v1 and 2 jvm-v2 modules plus 1 library in the `shared/` included build; function tests assert `Runtime.version().feature()` | Pass. Class-file major version: jvm-v1 = 65 (Java 21), jvm-v2 = 69 (Java 25), shared = 65 |
-| B2 | Daemon JVM criteria `toolchainVersion=21` | `Daemon JVM: Compatible with Java 21 … (from gradle/gradle-daemon-jvm.properties)`; ran on Zulu 21 with launcher 25. `updateDaemonJvm` without download repositories fails: "No toolchain download repositories configured". One transient Kotlin DSL `ROOTS_RESOLUTION_ERROR` on the very first configuration; passed on retry. |
-| B3 | Plugin classpath isolation (stand-ins use net.ltgt.errorprone 4.4.0 vs 5.2.0) | jvm-v1 modules load 4.4.0 and jvm-v2 modules load 5.2.0 in the same build |
-| B4 | Module folder with no convention plugin | Fails: "Project :functions:jvm-v2:module-x is under ':functions:jvm-v2:' and must apply plugins { id("company.function.jvm-v2") }." Also found: a lifecycle action that captures a script-level value fails to serialise. |
-| B5 | jvm-v1 module applies the jvm-v2 plugin | Fails: "…applies the jvm-v2 convention but is not under :functions:jvm-v2:" |
-| B6 | JDK 22+ syntax in a jvm-v1 module | Fails: "unnamed variables are a preview feature and are disabled by default" |
-| B7 | Module → module project dependency | Fails: ":functions:jvm-v1:module-b may not depend on project ':functions:jvm-v1:module-a'. Modules are independent; put shared code in shared/<lib> and depend on "monorepo.shared:<lib>"." |
-| B8 | `shared/` (included build) set to JDK 25, consumed by jvm-v1 | Fails: "Dependency resolution is looking for a library compatible with JVM runtime version 21, but 'project ':shared:common-lib'' is only compatible with JVM runtime version 25 or newer." |
-| B9 | `-Dorg.gradle.isolated-projects=true build` | Pass (incubating warning only). A warm build takes about 1 s. Re-run after the review fixes: pass. |
-| B10 | Deprecations (`--warning-mode all`, configuration cache off so configuration runs) | One: `Configuration.setVisible` (removal in Gradle 11), from `net.ltgt.errorprone` 4.4.0, applied by the jvm-v1 stand-in |
-| B11 | `clean` then `build` | 13 tasks from cache, 48 up to date. A jar rebuilt without cache is byte-identical (reproducible). |
-| B12 | Bump the jvm-v1 catalog (Vert.x 3.9.16 → 3.9.15) | jvm-v1 `compileJava` UP-TO-DATE (compile avoidance), jvm-v1 tests re-run, jvm-v2 untouched |
-| B13 | `releaseFingerprint` | Same in snapshot and release builds, and in a copy of the repo at another path. The catalog bump changes only the jvm-v1 modules. A change in the `shared/` included build changes all four. A build-logic edit that does not change bytes changes none. |
-| B14 | `-p functions/jvm-v1 build`; `:shared:checkAll` and `:shared:common-lib:check` from the root; `scripts/catalog-lint.sh` | Line-scoped build ran no jvm-v2 task. Included-build tasks ran from the root. Lint passes. `:functions:jvm-v1:build` ran `buildEnvironment` instead (abbreviation match). |
-| B15 | `:functions:jvm-v1:module-a:publish -Pcompany.release=true`; snapshot labels | Published `com/company/orders/module-a/1.4.2` (jar, POM, module file). Nothing for `common-lib`. **The POM and module file list `monorepo.shared:common-lib` with no version** (stand-in plugin), hence contract item 10. Non-release version `1.5.0-SNAPSHOT`; with `-Pcompany.snapshotBump=patch`, `1.4.3-SNAPSHOT`. |
-| B16 | Shared tests on every consuming JDK, from a root `./gradlew build` | Root `check` → `:shared:checkAll` → `:shared:common-lib:test` (JDK 21) and `testOnJdk25` (JDK 25) |
-| B17 | Folder `functions/jvm-v1/legacy-groovy` with only `build.gradle` | Fails: "'functions/jvm-v1/legacy-groovy' has no build.gradle.kts. Every folder under functions/jvm-v1 is a module." |
-| B18 | Remote cache push against a local HTTP server, `--rerun-tasks` | `GRADLE_CACHE_PUSH` unset, empty or `false`: 0 PUTs. `true`: 35 PUTs |
-| B19 | Shared-build guards | A folder `shared/bad-lib` without the convention fails: "Shared library :bad-lib must apply plugins { id("company.shared-library") }." A function applying `company.shared-library` fails: "…applies company.shared-library but is not a library of the shared/ included build". |
-| B20 | A module with several functions | `module-a` holds `Handler` and `AuditHandler`; both are in one jar, tested together and released under one version |
-
-## Appendix C: Claims with the lowest confidence
-
-1. **Plugin classloader isolation between sibling projects (8.2).** This is empirical only (B3). No Gradle document guarantees it, and the whole plugin-isolation design depends on it. Keep B3 in the Gradle upgrade gate.
-2. **Error Prone 2.54.0 on JDK 25 at scale.** Upstream CI tests JDK 25, but no release note declares JDK 25 support. We compiled only sample code.
-3. **Toolchain identity in `JavaCompile` cache keys (12.2).** Whether a different JDK vendor or patch version causes cache misses is inferred. Confirm with `-Dorg.gradle.caching.debug=true` during the pilot.
-4. **`ORG_GRADLE_PROJECT_artifactoryUsername` as the CI credential channel (14).** This is standard project-property behaviour, but no official document ties it to repository credentials.
-5. **How the real corporate plugins bundle `shared/` libraries (contract item 10).** The stand-in shows the problem (B15), not the fix. The fix depends on how each plugin builds the deployable; confirm in phase 0 (Q10).
-6. **Monorepo sizing limits (13)** and the cost and timeline estimates (1, 18). These are judgement, to be calibrated in the pilot.
-
 ## Appendix A: Complete build files of the reference skeleton
 
-These are the exact files from this repository that were verified in Appendix B (Java sources and tests are not listed). The `corporate-plugins-stub/` build stands in for the two existing corporate plugins. In production, delete it and the `includeBuild("../corporate-plugins-stub")` line; the catalog coordinates then resolve from Artifactory.
+These are the exact files from this repository that were verified in Appendix B (Java sources and tests are not listed). The `platform-plugins-stub/` build in the repository stands in for the two existing platform plugins and is not part of the standard, so it is not listed. In production, delete it and the `includeBuild("../platform-plugins-stub")` line; the catalog coordinates then resolve from Artifactory.
 
 ### `settings.gradle.kts`
 
@@ -1188,7 +1111,7 @@ These are the exact files from this repository that were verified in Appendix B 
 // The only place that decides WHICH projects exist and WHERE versions/repositories come from.
 
 pluginManagement {
-    // Convention plugins (one artifact per JVM line, see build-logic/).
+    // Convention plugins (one artifact per platform version, see build-logic/).
     includeBuild("build-logic")
     repositories {
         // PRODUCTION: replace both with the Artifactory virtual repo for Gradle plugins.
@@ -1205,7 +1128,7 @@ dependencyResolutionManagement {
         mavenCentral()
     }
     versionCatalogs {
-        // One catalog per JVM line + one for shared/ modules (section 9).
+        // One catalog per platform version + one for shared/ libraries (section 9).
         create("jvmV1Libs") { from(files("gradle/jvm-v1.versions.toml")) }
         create("jvmV2Libs") { from(files("gradle/jvm-v2.versions.toml")) }
         create("sharedLibs") { from(files("gradle/shared.versions.toml")) }
@@ -1262,7 +1185,7 @@ moduleRoots.forEach { root ->
         }
         ?.sortedBy { it.name }
         ?.forEach { dir ->
-            // Module names must be unique across lines: they are the artifactId,
+            // Module names must be unique across platform versions: they are the artifactId,
             // the tag (<module>@<semver>) and the maintenance-branch component (section 10).
             seen.put(dir.name, root)?.let { other ->
                 throw GradleException("Module name '${dir.name}' exists in both '$other' and '$root'. Names must be unique.")
@@ -1272,7 +1195,7 @@ moduleRoots.forEach { root ->
 }
 
 // ---------------------------------------------------------------------------
-// Guard: every function module MUST apply the convention plugin of its line.
+// Guard: every function module MUST apply the convention plugin of its platform version.
 // gradle.lifecycle.afterProject is Isolated-Projects-safe: it only touches the
 // project it is called for.
 // ---------------------------------------------------------------------------
@@ -1355,18 +1278,16 @@ toolchainVersion=21
 ### `gradle/jvm-v1.versions.toml`
 
 ```toml
-# jvm-v1 line (JDK 21). Owned by: platform-build team + line owners (CODEOWNERS).
+# Platform version jvm-v1 (JDK 21). Owned by: platform-build team + domain owners (CODEOWNERS).
 # Every version used by functions/jvm-v1/** and build-logic/conventions-jvm-v1 lives here.
 [versions]
 jdk = "21"
-company-jvm-v1-plugin = "0.0.0-stub"   # PRODUCTION: the published version of the existing jvm-v1 corporate plugin
-errorprone = "2.54.0"
+company-platform-plugin = "0.0.0-stub"   # PRODUCTION: the published version of the existing jvm-v1 platform plugin
 vertx = "3.9.16"
 junit = "5.14.5"
 
 [libraries]
-company-jvm-v1-plugin = { module = "com.company.gradle:jvm-v1-plugin", version.ref = "company-jvm-v1-plugin" }
-errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+company-platform-plugin = { module = "com.company.gradle:jvm-v1-plugin", version.ref = "company-platform-plugin" }
 vertx-bom = { module = "io.vertx:vertx-stack-depchain", version.ref = "vertx" }
 vertx-core = { module = "io.vertx:vertx-core" }               # version from vertx-bom
 vertx-web = { module = "io.vertx:vertx-web" }                 # version from vertx-bom
@@ -1378,17 +1299,15 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 ### `gradle/jvm-v2.versions.toml`
 
 ```toml
-# jvm-v2 line (JDK 25). Owned by: platform-build team + line owners (CODEOWNERS).
+# Platform version jvm-v2 (JDK 25). Owned by: platform-build team + domain owners (CODEOWNERS).
 [versions]
 jdk = "25"
-company-jvm-v2-plugin = "0.0.0-stub"   # PRODUCTION: the published version of the existing jvm-v2 corporate plugin
-errorprone = "2.54.0"
+company-platform-plugin = "0.0.0-stub"   # PRODUCTION: the published version of the existing jvm-v2 platform plugin
 vertx = "5.2.4"
 junit = "6.1.3"
 
 [libraries]
-company-jvm-v2-plugin = { module = "com.company.gradle:jvm-v2-plugin", version.ref = "company-jvm-v2-plugin" }
-errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+company-platform-plugin = { module = "com.company.gradle:jvm-v2-plugin", version.ref = "company-platform-plugin" }
 vertx-bom = { module = "io.vertx:vertx-stack-depchain", version.ref = "vertx" }
 vertx-core = { module = "io.vertx:vertx-core" }
 vertx-web = { module = "io.vertx:vertx-web" }
@@ -1400,17 +1319,13 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 ### `gradle/shared.versions.toml`
 
 ```toml
-# shared/ modules. Compiled with --release 21 so BOTH lines can consume them.
-# Keep this catalog small: only what shared code needs, and nothing that differs by line.
+# shared/ libraries. Compiled with --release 21 so BOTH platform versions can consume them.
+# Keep this catalog small: only what shared code needs, and nothing that differs by platform version.
 [versions]
 jdk = "21"
-errorprone = "2.54.0"
-errorprone-gradle-plugin = "5.2.0"
 junit = "5.14.5"
 
 [libraries]
-errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
-errorprone-gradle-plugin = { module = "net.ltgt.gradle:gradle-errorprone-plugin", version.ref = "errorprone-gradle-plugin" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
@@ -1421,7 +1336,7 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 ```kotlin
 // build-logic/settings.gradle.kts
 // Included build: does NOT inherit repositories or catalogs from the main build,
-// so the same TOML files are re-declared here. One file per line remains the single source.
+// so the same TOML files are re-declared here. One file per platform version remains the single source.
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
@@ -1441,20 +1356,20 @@ rootProject.name = "build-logic"
 // A project that applies company.function.jvm-v1 only gets conventions-jvm-v1's runtime classpath.
 include("conventions-base", "conventions-jvm-v1", "conventions-jvm-v2", "conventions-shared")
 
-// SKELETON ONLY: stand-ins for the two existing corporate plugins.
+// SKELETON ONLY: stand-ins for the two existing platform plugins.
 // In production delete this line; the coordinates in the catalogs resolve from Artifactory.
-includeBuild("../corporate-plugins-stub")
+includeBuild("../platform-plugins-stub")
 ```
 
 ### `build-logic/conventions-base/build.gradle.kts`
 
 ```kotlin
 plugins { `kotlin-dsl` }
-// No third-party plugin dependencies: base code is line-neutral, so it can be shared
-// by both line plugins without dragging either line's plugin versions along.
+// No third-party plugin dependencies: base code is the same for every platform version, so both
+// convention plugins can share it without dragging either platform plugin's dependencies along.
 ```
 
-### `build-logic/conventions-base/src/main/kotlin/JvmLine.kt`
+### `build-logic/conventions-base/src/main/kotlin/PlatformVersion.kt`
 
 ```kotlin
 import org.gradle.api.GradleException
@@ -1473,8 +1388,12 @@ import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.withType
 
-/** The JVM lines this monorepo supports. Adding jvm-v3 = one enum entry + one convention project. */
-enum class JvmLine(val dir: String, val catalog: String) {
+/**
+ * The platform versions this monorepo supports. The folder name (functions/jvm-v1, functions/jvm-v2)
+ * only identifies a module's platform version; it decides which platform plugin and JDK apply.
+ * Adding jvm-v3 = one enum entry + one convention project. SHARED is the shared/ included build.
+ */
+enum class PlatformVersion(val dir: String, val catalog: String) {
     V1("jvm-v1", "jvmV1Libs"),
     V2("jvm-v2", "jvmV2Libs"),
     SHARED("shared", "sharedLibs");
@@ -1487,21 +1406,21 @@ enum class JvmLine(val dir: String, val catalog: String) {
 const val SHARED_GROUP = "monorepo.shared"
 
 /**
- * Applies everything that is the same for every line, parameterised by line.
+ * Applies everything that is the same for every platform version, parameterised by version.
  * Called from the precompiled script plugins company.function.jvm-v1 / -v2 / company.shared-library.
  */
-fun Project.configureJvmLine(line: JvmLine) {
-    // 1. Location guard: a module can only use its own line's plugin; a shared library only lives
+fun Project.configurePlatformVersion(platform: PlatformVersion) {
+    // 1. Location guard: a module can only use its own platform version's plugin; a shared library only lives
     //    in the shared/ included build.
-    if (line == JvmLine.SHARED) {
+    if (platform == PlatformVersion.SHARED) {
         if (isolated.rootProject.name != "shared" || path == ":") {
             throw GradleException("$path applies company.shared-library but is not a library of the shared/ included build")
         }
-    } else if (!path.startsWith(line.pathPrefix)) {
-        throw GradleException("$path applies the ${line.dir} convention but is not under ${line.pathPrefix}")
+    } else if (!path.startsWith(platform.pathPrefix)) {
+        throw GradleException("$path applies the ${platform.dir} convention but is not under ${platform.pathPrefix}")
     }
 
-    val catalog = extensions.getByType<VersionCatalogsExtension>().named(line.catalog)
+    val catalog = extensions.getByType<VersionCatalogsExtension>().named(platform.catalog)
     val jdk = catalog.findVersion("jdk").orElseThrow().requiredVersion.toInt()
 
     // 2. Toolchain: compile, test and javadoc all use this JDK, independent of the daemon JVM.
@@ -1510,27 +1429,22 @@ fun Project.configureJvmLine(line: JvmLine) {
     // 3. --release pins the language level AND the platform API (source/target do not check APIs).
     tasks.withType<JavaCompile>().configureEach { options.release.set(jdk) }
 
-    // 4. Error Prone version is a per-line catalog entry (plugin is applied by the corporate plugin).
-    configurations.matching { it.name == "errorprone" }.configureEach {
-        dependencies.add(project.dependencies.create(catalog.findLibrary("errorprone-core").orElseThrow().get()))
-    }
-
-    // 5. Line-wide test stack: modules never declare test framework versions.
+    // 4. Test stack per platform version: modules never declare test framework versions.
     dependencies.add("testImplementation", dependencies.platform(catalog.findLibrary("junit-bom").orElseThrow().get()))
     dependencies.add("testImplementation", catalog.findLibrary("junit-jupiter").orElseThrow().get())
     dependencies.add("testRuntimeOnly", catalog.findLibrary("junit-launcher").orElseThrow().get())
     tasks.withType<Test>().configureEach { useJUnitPlatform() }
 
-    // 5b. shared/ code is compiled for 21 but runs on every line's JDK: test it on each one.
-    if (line == JvmLine.SHARED) {
+    // 4b. shared/ code is compiled for 21 but runs on every platform version's JDK: test it on each one.
+    if (platform == PlatformVersion.SHARED) {
         val sourceSets = extensions.getByType<SourceSetContainer>()
         val toolchains = extensions.getByType<JavaToolchainService>()
-        JvmLine.entries.filter { it != JvmLine.SHARED }
+        PlatformVersion.entries.filter { it != PlatformVersion.SHARED }
             .map { extensions.getByType<VersionCatalogsExtension>().named(it.catalog).findVersion("jdk").orElseThrow().requiredVersion.toInt() }
             .filter { it != jdk }.distinct()
             .forEach { consumerJdk ->
                 val testOnJdk = tasks.register("testOnJdk$consumerJdk", Test::class.java) {
-                    description = "Runs shared tests on JDK $consumerJdk, the runtime of a consuming JVM line."
+                    description = "Runs shared tests on JDK $consumerJdk, the runtime of a consuming platform version."
                     group = "verification"
                     testClassesDirs = sourceSets.getByName("test").output.classesDirs
                     classpath = sourceSets.getByName("test").runtimeClasspath
@@ -1540,10 +1454,10 @@ fun Project.configureJvmLine(line: JvmLine) {
             }
     }
 
-    // 6. Dependency fence: modules are independent. A function never depends on another project of
+    // 5. Dependency fence: modules are independent. A function never depends on another project of
     //    this build; shared code comes from the shared/ included build by coordinates.
     //    (The org.gradle.jvm.version attribute separately blocks 25-bytecode on a 21 classpath.)
-    if (line != JvmLine.SHARED) {
+    if (platform != PlatformVersion.SHARED) {
         configurations.configureEach {
             dependencies.withType(ProjectDependency::class.java).configureEach {
                 throw GradleException("${project.path} may not depend on project '$path'. Modules are independent; " +
@@ -1552,9 +1466,9 @@ fun Project.configureJvmLine(line: JvmLine) {
         }
     }
 
-    // 7. Release fingerprint of the shipped bytes (functions only), see ReleaseFingerprint.
+    // 6. Release fingerprint of the shipped bytes (functions only), see ReleaseFingerprint.
     //    The runtime classpath includes the shared/ jars, so a shared change moves every consumer's fingerprint.
-    if (line != JvmLine.SHARED) {
+    if (platform != PlatformVersion.SHARED) {
         tasks.register<ReleaseFingerprint>("releaseFingerprint") {
             artifact.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
             runtimeClasspath.from(configurations.named("runtimeClasspath"))
@@ -1563,17 +1477,17 @@ fun Project.configureJvmLine(line: JvmLine) {
     }
 
     // Shared libraries stop here: no coordinates beyond the substitution key, no version, no release.
-    if (line == JvmLine.SHARED) {
+    if (platform == PlatformVersion.SHARED) {
         group = SHARED_GROUP
         return
     }
 
-    // 8. Coordinates: group from the repo-level company.group property (never derived from the
+    // 7. Coordinates: group from the repo-level company.group property (never derived from the
     //    project path, so moving a module from jvm-v1 to jvm-v2 keeps groupId:artifactId).
     group = providers.gradleProperty("company.group").orNull
         ?: throw GradleException("Set company.group=<groupId> in the root gradle.properties")
 
-    // 9. Version: the module's own gradle.properties `version=` is the single source of truth
+    // 8. Version: the module's own gradle.properties `version=` is the single source of truth
     //    (the version of the LAST release on this branch). Release builds pass -Pcompany.release=true.
     //    Any other build is labelled with the NEXT version as a -SNAPSHOT, so it sorts above the last
     //    release: next MINOR by default (main), next PATCH with -Pcompany.snapshotBump=patch (maintenance/*).
@@ -1645,8 +1559,8 @@ plugins { `kotlin-dsl` }
 
 dependencies {
     implementation(project(":conventions-base"))
-    // The existing corporate jvm-v1 plugin. Its version lives ONLY in gradle/jvm-v1.versions.toml.
-    implementation(jvmV1Libs.company.jvm.v1.plugin)
+    // The existing jvm-v1 platform plugin. Its version lives ONLY in gradle/jvm-v1.versions.toml.
+    implementation(jvmV1Libs.company.platform.plugin)
 }
 ```
 
@@ -1655,10 +1569,10 @@ dependencies {
 ```kotlin
 // company.function.jvm-v1 — the ONE plugin a functions/jvm-v1 module applies.
 plugins {
-    id("com.company.jvm-v1")   // existing corporate plugin: compilation, Error Prone, Artifactory publishing, JVM conventions
+    id("com.company.jvm-v1")   // existing jvm-v1 platform plugin (compilation, static analysis, publishing)
 }
 
-configureJvmLine(JvmLine.V1)
+configurePlatformVersion(PlatformVersion.V1)
 ```
 
 ### `build-logic/conventions-jvm-v2/build.gradle.kts`
@@ -1668,8 +1582,8 @@ plugins { `kotlin-dsl` }
 
 dependencies {
     implementation(project(":conventions-base"))
-    // The existing corporate jvm-v2 plugin. Its version lives ONLY in gradle/jvm-v2.versions.toml.
-    implementation(jvmV2Libs.company.jvm.v2.plugin)
+    // The existing jvm-v2 platform plugin. Its version lives ONLY in gradle/jvm-v2.versions.toml.
+    implementation(jvmV2Libs.company.platform.plugin)
 }
 ```
 
@@ -1678,10 +1592,10 @@ dependencies {
 ```kotlin
 // company.function.jvm-v2 — the ONE plugin a functions/jvm-v2 module applies.
 plugins {
-    id("com.company.jvm-v2")   // existing corporate plugin: compilation, Error Prone, Artifactory publishing, JVM conventions
+    id("com.company.jvm-v2")   // existing jvm-v2 platform plugin (compilation, static analysis, publishing)
 }
 
-configureJvmLine(JvmLine.V2)
+configurePlatformVersion(PlatformVersion.V2)
 ```
 
 ### `build-logic/conventions-shared/build.gradle.kts`
@@ -1691,23 +1605,21 @@ plugins { `kotlin-dsl` }
 
 dependencies {
     implementation(project(":conventions-base"))
-    implementation(sharedLibs.errorprone.gradle.plugin)
 }
 ```
 
 ### `build-logic/conventions-shared/src/main/kotlin/company.shared-library.gradle.kts`
 
 ```kotlin
-// company.shared-library — a line-neutral Java library under shared/ (an included build).
-// Built for JDK 21 (--release 21) so jvm-v1 (21) and jvm-v2 (25) can both consume it, and
-// tested on 21 AND 25. NOT published and NOT versioned: functions consume it through
+// company.shared-library — a Java library under shared/ (an included build) that every platform
+// version can use. Built for JDK 21 (--release 21) so jvm-v1 (21) and jvm-v2 (25) can both consume
+// it, and tested on 21 AND 25. NOT published and NOT versioned: functions consume it through
 // included-build substitution and bundle it into their deployable (section 11).
 plugins {
     `java-library`
-    id("net.ltgt.errorprone")
 }
 
-configureJvmLine(JvmLine.SHARED)
+configurePlatformVersion(PlatformVersion.SHARED)
 ```
 
 ### `functions/jvm-v1/module-a/build.gradle.kts`
@@ -1801,7 +1713,7 @@ version=1.0.0
 // The root build includes it with includeBuild("shared"); functions consume a library by
 // coordinates ("monorepo.shared:<lib>") and Gradle substitutes the project. Nothing is published.
 // An included build inherits neither repositories nor catalogs, so both are declared again here
-// from the same files: one source of truth per line.
+// from the same files: one source of truth per platform version.
 pluginManagement {
     includeBuild("../build-logic")
     repositories {
@@ -1816,8 +1728,8 @@ dependencyResolutionManagement {
         mavenCentral()         // PRODUCTION: Artifactory maven virtual repo
     }
     versionCatalogs {
-        // sharedLibs for the libraries' own dependencies; the line catalogs only provide each
-        // line's JDK, so shared code is tested on every JDK that consumes it.
+        // sharedLibs for the libraries' own dependencies; the jvm-v1/jvm-v2 catalogs only provide each
+        // platform version's JDK, so shared code is tested on every JDK that consumes it.
         create("sharedLibs") { from(files("../gradle/shared.versions.toml")) }
         create("jvmV1Libs") { from(files("../gradle/jvm-v1.versions.toml")) }
         create("jvmV2Libs") { from(files("../gradle/jvm-v2.versions.toml")) }
@@ -1874,8 +1786,8 @@ plugins {
 
 ```bash
 #!/usr/bin/env bash
-# Fails if a module references another JVM line's catalog. Gradle makes every catalog
-# visible to every project, so this lint enforces the per-line boundary (ADR-0001 §9.2).
+# Fails if a module references another platform version's catalog. Gradle makes every catalog
+# visible to every project, so this lint enforces the boundary (ADR-0001 §9.2).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail=0
@@ -1927,112 +1839,37 @@ out/
 *.log
 ```
 
-### `corporate-plugins-stub/settings.gradle.kts`
+## Appendix B: Verification log
 
-```kotlin
-// SKELETON ONLY. Simulates the two existing corporate plugins so the skeleton builds offline from Artifactory.
-// Deliberately uses DIFFERENT net.ltgt.errorprone plugin versions per line to prove classpath isolation.
-dependencyResolutionManagement {
-    repositories { gradlePluginPortal(); mavenCentral() }
-}
-rootProject.name = "corporate-plugins-stub"
-include("jvm-v1-plugin", "jvm-v2-plugin")
-```
+Environment: Gradle 9.9.4, macOS. Launcher JDK 25; daemon Zulu 21.0.9; toolchains Zulu 21 and OpenJDK 25.
+Tests B1–B14 were run by the authors. An independent reviewer re-ran B1, B3, B10 and the task-selection check. B15–B18 were added after the review. After `shared/` became an included build, B1, B4, B7–B10, B13–B16, B19 and B20 were re-run on 2026-12-14. After the stand-in platform plugins were simplified and the conventions renamed to platform versions, B1, B3, B5, B7, B10, B13 and B15 were re-run the same day. The results below are the latest.
 
-### `corporate-plugins-stub/jvm-v1-plugin/build.gradle.kts`
+| Test | What | Result |
+|---|---|---|
+| B1 | `./gradlew build` on 2 jvm-v1 and 2 jvm-v2 modules plus 1 library in the `shared/` included build; function tests assert `Runtime.version().feature()` | Pass. Class-file major version: jvm-v1 = 65 (Java 21), jvm-v2 = 69 (Java 25), shared = 65 |
+| B2 | Daemon JVM criteria `toolchainVersion=21` | `Daemon JVM: Compatible with Java 21 … (from gradle/gradle-daemon-jvm.properties)`; ran on Zulu 21 with launcher 25. `updateDaemonJvm` without download repositories fails: "No toolchain download repositories configured". One transient Kotlin DSL `ROOTS_RESOLUTION_ERROR` on the very first configuration; passed on retry. |
+| B3 | Plugin classpath isolation (the stand-in platform plugins depend on Gson 2.11.0 and 2.13.1) | jvm-v1 modules load `gson-2.11.0.jar` and jvm-v2 modules load `gson-2.13.1.jar` in the same build |
+| B4 | Module folder with no convention plugin | Fails: "Project :functions:jvm-v2:module-x is under ':functions:jvm-v2:' and must apply plugins { id("company.function.jvm-v2") }." Also found: a lifecycle action that captures a script-level value fails to serialise. |
+| B5 | jvm-v1 module applies the jvm-v2 plugin | Fails: "…applies the jvm-v2 convention but is not under :functions:jvm-v2:" |
+| B6 | JDK 22+ syntax in a jvm-v1 module | Fails: "unnamed variables are a preview feature and are disabled by default" |
+| B7 | Module → module project dependency | Fails: ":functions:jvm-v1:module-b may not depend on project ':functions:jvm-v1:module-a'. Modules are independent; put shared code in shared/<lib> and depend on "monorepo.shared:<lib>"." |
+| B8 | `shared/` (included build) set to JDK 25, consumed by jvm-v1 | Fails: "Dependency resolution is looking for a library compatible with JVM runtime version 21, but 'project ':shared:common-lib'' is only compatible with JVM runtime version 25 or newer." |
+| B9 | `-Dorg.gradle.isolated-projects=true build` | Pass (incubating warning only). A warm build takes about 1 s. Re-run after the review fixes: pass. |
+| B10 | Deprecations (`--warning-mode all`, configuration cache off so configuration runs) | None |
+| B11 | `clean` then `build` | 13 tasks from cache, 48 up to date. A jar rebuilt without cache is byte-identical (reproducible). |
+| B12 | Bump the jvm-v1 catalog (Vert.x 3.9.16 → 3.9.15) | jvm-v1 `compileJava` UP-TO-DATE (compile avoidance), jvm-v1 tests re-run, jvm-v2 untouched |
+| B13 | `releaseFingerprint` | Same in snapshot and release builds, and in a copy of the repo at another path. The catalog bump changes only the jvm-v1 modules. A change in the `shared/` included build changes all four. A build-logic edit that does not change bytes changes none. |
+| B14 | `-p functions/jvm-v1 build`; `:shared:checkAll` and `:shared:common-lib:check` from the root; `scripts/catalog-lint.sh` | The jvm-v1-only build ran no jvm-v2 task. Included-build tasks ran from the root. Lint passes. `:functions:jvm-v1:build` ran `buildEnvironment` instead (abbreviation match). |
+| B15 | `:functions:jvm-v1:module-a:publish -Pcompany.release=true`; snapshot labels | Published `com/company/orders/module-a/1.4.2` (jar, POM, module file). Nothing for `common-lib`. **The POM and module file list `monorepo.shared:common-lib` with no version** (stand-in plugin), hence contract item 7. Non-release version `1.5.0-SNAPSHOT`; with `-Pcompany.snapshotBump=patch`, `1.4.3-SNAPSHOT`. |
+| B16 | Shared tests on every consuming JDK, from a root `./gradlew build` | Root `check` → `:shared:checkAll` → `:shared:common-lib:test` (JDK 21) and `testOnJdk25` (JDK 25) |
+| B17 | Folder `functions/jvm-v1/legacy-groovy` with only `build.gradle` | Fails: "'functions/jvm-v1/legacy-groovy' has no build.gradle.kts. Every folder under functions/jvm-v1 is a module." |
+| B18 | Remote cache push against a local HTTP server, `--rerun-tasks` | `GRADLE_CACHE_PUSH` unset, empty or `false`: 0 PUTs. `true`: 35 PUTs |
+| B19 | Shared-build guards | A folder `shared/bad-lib` without the convention fails: "Shared library :bad-lib must apply plugins { id("company.shared-library") }." A function applying `company.shared-library` fails: "…applies company.shared-library but is not a library of the shared/ included build". |
+| B20 | A module with several functions | `module-a` holds `Handler` and `AuditHandler`; both are in one jar, tested together and released under one version |
 
-```kotlin
-plugins { `kotlin-dsl` }
-group = "com.company.gradle"
-version = "0.0.0-stub"
-dependencies {
-    implementation("net.ltgt.gradle:gradle-errorprone-plugin:4.4.0")
-}
-```
+## Appendix C: Claims with the lowest confidence
 
-### `corporate-plugins-stub/jvm-v1-plugin/src/main/kotlin/com.company.jvm-v1.gradle.kts`
-
-```kotlin
-// STAND-IN for the existing corporate jvm-v1 plugin.
-import net.ltgt.gradle.errorprone.errorprone
-
-plugins {
-    java
-    id("net.ltgt.errorprone")
-    `maven-publish`
-}
-
-java { withSourcesJar() }
-
-tasks.withType<JavaCompile>().configureEach {
-    options.errorprone.disableWarningsInGeneratedCode.set(true)
-}
-
-// Proof of classpath isolation (read by the skeleton's verification step).
-tasks.register("printErrorPronePluginJar") {
-    val jar = net.ltgt.gradle.errorprone.ErrorPronePlugin::class.java.protectionDomain.codeSource.location.path.substringAfterLast('/')
-    val projectPath = project.path
-    doLast { println("$projectPath -> $jar") }
-}
-
-publishing {
-    publications { create<MavenPublication>("function") { from(components["java"]) } }
-    repositories {
-        maven {
-            name = "artifactory"
-            // Real plugin: Artifactory URL + credentials(PasswordCredentials::class) -> artifactoryUsername / artifactoryPassword
-            url = uri(providers.gradleProperty("company.artifactory.url")
-                .orElse(isolated.rootProject.projectDirectory.dir("build/fake-artifactory").asFile.toURI().toString()).get())
-        }
-    }
-}
-```
-
-### `corporate-plugins-stub/jvm-v2-plugin/build.gradle.kts`
-
-```kotlin
-plugins { `kotlin-dsl` }
-group = "com.company.gradle"
-version = "0.0.0-stub"
-dependencies {
-    implementation("net.ltgt.gradle:gradle-errorprone-plugin:5.2.0")
-}
-```
-
-### `corporate-plugins-stub/jvm-v2-plugin/src/main/kotlin/com.company.jvm-v2.gradle.kts`
-
-```kotlin
-// STAND-IN for the existing corporate jvm-v2 plugin.
-import net.ltgt.gradle.errorprone.errorprone
-
-plugins {
-    java
-    id("net.ltgt.errorprone")
-    `maven-publish`
-}
-
-java { withSourcesJar() }
-
-tasks.withType<JavaCompile>().configureEach {
-    options.errorprone.disableWarningsInGeneratedCode.set(true)
-}
-
-// Proof of classpath isolation (read by the skeleton's verification step).
-tasks.register("printErrorPronePluginJar") {
-    val jar = net.ltgt.gradle.errorprone.ErrorPronePlugin::class.java.protectionDomain.codeSource.location.path.substringAfterLast('/')
-    val projectPath = project.path
-    doLast { println("$projectPath -> $jar") }
-}
-
-publishing {
-    publications { create<MavenPublication>("function") { from(components["java"]) } }
-    repositories {
-        maven {
-            name = "artifactory"
-            // Real plugin: Artifactory URL + credentials(PasswordCredentials::class) -> artifactoryUsername / artifactoryPassword
-            url = uri(providers.gradleProperty("company.artifactory.url")
-                .orElse(isolated.rootProject.projectDirectory.dir("build/fake-artifactory").asFile.toURI().toString()).get())
-        }
-    }
-}
-```
+1. **Plugin classloader isolation between sibling projects (8.2).** This is empirical only (B3). No Gradle document guarantees it, and the whole plugin-isolation design depends on it. Keep B3 in the Gradle upgrade gate.
+2. **Toolchain identity in `JavaCompile` cache keys (12.2).** Whether a different JDK vendor or patch version causes cache misses is inferred. Confirm with `-Dorg.gradle.caching.debug=true` during the pilot.
+3. **How the real platform plugins bundle `shared/` libraries (contract item 7).** The stand-in shows the problem (B15), not the fix. The fix depends on how each plugin builds the deployable; confirm in phase 0 (Q10).
+4. **Monorepo sizing limits (13)** and the cost and timeline estimates (17, 18). These are judgement, to be calibrated in the pilot.

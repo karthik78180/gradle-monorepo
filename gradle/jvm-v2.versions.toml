@@ -1,14 +1,12 @@
-# jvm-v2 line (JDK 25). Owned by: platform-build team + line owners (CODEOWNERS).
+# Platform version jvm-v2 (JDK 25). Owned by: platform-build team + domain owners (CODEOWNERS).
 [versions]
 jdk = "25"
-company-jvm-v2-plugin = "0.0.0-stub"   # PRODUCTION: the published version of the existing jvm-v2 corporate plugin
-errorprone = "2.54.0"
+company-platform-plugin = "0.0.0-stub"   # PRODUCTION: the published version of the existing jvm-v2 platform plugin
 vertx = "5.2.4"
 junit = "6.1.3"
 
 [libraries]
-company-jvm-v2-plugin = { module = "com.company.gradle:jvm-v2-plugin", version.ref = "company-jvm-v2-plugin" }
-errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+company-platform-plugin = { module = "com.company.gradle:jvm-v2-plugin", version.ref = "company-platform-plugin" }
 vertx-bom = { module = "io.vertx:vertx-stack-depchain", version.ref = "vertx" }
 vertx-core = { module = "io.vertx:vertx-core" }
 vertx-web = { module = "io.vertx:vertx-web" }

@@ -2,5 +2,5 @@ plugins { `kotlin-dsl` }
 group = "com.company.gradle"
 version = "0.0.0-stub"
 dependencies {
-    implementation("net.ltgt.gradle:gradle-errorprone-plugin:5.2.0")
+    implementation("com.google.code.gson:gson:2.11.0")   // isolation probe only
 }
