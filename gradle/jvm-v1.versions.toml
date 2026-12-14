@@ -1,0 +1,18 @@
+# jvm-v1 line (JDK 21). Owned by: platform-build team + line owners (CODEOWNERS).
+# Every version used by functions/jvm-v1/** and build-logic/conventions-jvm-v1 lives here.
+[versions]
+jdk = "21"
+company-jvm-v1-plugin = "0.0.0-stub"   # PRODUCTION: the published version of the existing jvm-v1 corporate plugin
+errorprone = "2.54.0"
+vertx = "3.9.16"
+junit = "5.14.5"
+
+[libraries]
+company-jvm-v1-plugin = { module = "com.company.gradle:jvm-v1-plugin", version.ref = "company-jvm-v1-plugin" }
+errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+vertx-bom = { module = "io.vertx:vertx-stack-depchain", version.ref = "vertx" }
+vertx-core = { module = "io.vertx:vertx-core" }               # version from vertx-bom
+vertx-web = { module = "io.vertx:vertx-web" }                 # version from vertx-bom
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }

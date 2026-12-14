@@ -1,0 +1,9 @@
+# Ownership (ADR-0001 §10.2). Later rules win.
+*                                   @company/orders-domain-owners
+/functions/jvm-v1/orders-api/       @company/orders-api-team
+/shared/                            @company/orders-domain-owners
+# Build platform: conventions, catalogs, wrapper, daemon criteria
+/build-logic/                       @company/platform-build
+/gradle/                            @company/platform-build @company/orders-domain-owners
+/settings.gradle.kts                @company/platform-build
+/gradle.properties                  @company/platform-build

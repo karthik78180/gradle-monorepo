@@ -1,0 +1,17 @@
+# Gradle: caches, build outputs and local state (every nested build too)
+.gradle/
+build/
+.kotlin/
+# Never commit machine-local settings or secrets
+local.properties
+gradle-user-home/
+*.env
+.env
+# IDEs and OS files
+.idea/
+*.iml
+.vscode/
+out/
+.DS_Store
+# Logs
+*.log
