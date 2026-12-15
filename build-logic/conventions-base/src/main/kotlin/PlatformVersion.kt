@@ -62,7 +62,7 @@ private fun Project.configureJava(catalog: VersionCatalog): Int {
     extensions.getByType<JavaPluginExtension>().toolchain.languageVersion.set(JavaLanguageVersion.of(jdk))
 
     // --release pins the language level AND the platform API. Gradle does not pass it by itself:
-    // with only a toolchain it passes -source/-target, which do not check API use (verified, ADR-0001 §7.3).
+    // with only a toolchain it passes -source/-target, which do not check API use (verified, ADR-0001 D5).
     tasks.withType<JavaCompile>().configureEach { options.release.set(jdk) }
 
     // Test stack per platform version: modules never declare test framework versions.

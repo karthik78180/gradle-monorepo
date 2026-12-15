@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Catalog lint (ADR-0001 §9.2). Gradle makes every catalog visible to every project, so this script
+# Catalog lint (ADR-0001 D8). Gradle makes every catalog visible to every project, so this script
 # enforces the boundaries, and keeps every plugin version in a catalog:
 #   1. A build file may only use its own platform version's catalog.
 #   2. No plugin version written inline in a build file: declare the plugin in the catalog's [plugins]

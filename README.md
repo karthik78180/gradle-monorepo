@@ -2,6 +2,8 @@
 
 This repository is the reference implementation of [ADR-0001](docs/adr/ADR-0001-gradle-monorepo-standard.md), the company standard for Gradle monorepos. One monorepo holds one business domain: its function modules and its shared libraries.
 
+> **Note:** this skeleton implements ADR-0001 revision 1. Revision 2 changes four points that are not yet reflected here: shared libraries become subprojects instead of an included build, a module's version comes from its release tag instead of `gradle.properties`, the JDK and platform-plugin versions move from the catalogs into the convention plugins, and `gradle/shared.versions.toml` is removed. See ADR-0001 section 9 and the [implementation guide](docs/architecture/gradle-monorepo-implementation-guide.md), section 10.
+
 ## Layout
 
 ```text
@@ -105,7 +107,7 @@ All versions live in `gradle/`; modules never write them.
 
 ## Release
 
-Each module has its own semantic version. A team releases a module when it chooses to, by running the release workflow in CI (ADR §10.4); this skeleton does not contain that workflow. The rules:
+Each module has its own semantic version. A team releases a module when it chooses to, by running the release workflow in CI ([implementation guide](docs/architecture/gradle-monorepo-implementation-guide.md) §5); this skeleton does not contain that workflow. The rules:
 
 - **Source of truth:** `version=` in the module's `gradle.properties`, the version of the module's last release on that branch. Only the release bot changes it. Every local, PR and branch build uses this version as is; only a release-tag build publishes.
 - **Tag:** an annotated tag `<module>@<semver>`, for example `module-a@1.5.0`. Only the release bot creates tags. The annotation records the platform version, the JDK and the artifact.
@@ -156,5 +158,5 @@ The stand-ins publish to `build/fake-artifactory` unless `-Pcompany.artifactory.
 
 ## More
 
-- [ADR-0001](docs/adr/ADR-0001-gradle-monorepo-standard.md) covers the decision, alternatives, caching, CI, security and migration.
-- Appendix B of the ADR lists every verification run against this skeleton.
+- [ADR-0001](docs/adr/ADR-0001-gradle-monorepo-standard.md) records the decisions, alternatives, consequences, risks and adoption plan.
+- The [implementation guide](docs/architecture/gradle-monorepo-implementation-guide.md) covers layout, the platform plugin contract, the release workflow, CI, migration, and the verification log of every check run against this skeleton.

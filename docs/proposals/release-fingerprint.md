@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Parked: removed from ADR-0001 and from the skeleton code, pending review |
 | **Date** | 2026-12-14 |
-| **Related** | [ADR-0001](../adr/ADR-0001-gradle-monorepo-standard.md), section 10 (release strategy) |
+| **Related** | [ADR-0001](../adr/ADR-0001-gradle-monorepo-standard.md), decisions D9–D11 (versioning and release) |
 
 This document keeps the release fingerprint idea, and the exact code that implemented it, so it can be reviewed and restored later. Nothing here is part of the current standard.
 
@@ -144,7 +144,7 @@ The earlier draft of ADR-0001 went further and released fingerprint-changed modu
 ## 5. Known limits
 
 - It covers the jar and the runtime classpath only. It does **not** cover the POM or Gradle Module Metadata (scopes, exclusions), nor extra archives such as a distribution zip. Fix: hash the published files (jar, POM, module file) with the version normalised.
-- It depends on reproducible archives. A platform plugin that writes a timestamp, build number or version into the jar (for example `Implementation-Version`) changes the fingerprint on every build. ADR-0001 contract item 5 already forbids volatile archive content for build-cache reasons.
+- It depends on reproducible archives. A platform plugin that writes a timestamp, build number or version into the jar (for example `Implementation-Version`) changes the fingerprint on every build. The platform plugin contract (implementation guide §3.3, item 5) already forbids volatile archive content for build-cache reasons.
 - It fails on directory inputs on the runtime classpath, by design.
 - With the platform plugin's fat jar, hashing the fat jar alone would be enough, because it already contains the runtime classpath.
 
@@ -153,7 +153,7 @@ The earlier draft of ADR-0001 went further and released fingerprint-changed modu
 1. Add `ReleaseFingerprint.kt` (3.1) and step 8 of `configureFunction()` (3.2) back to `build-logic/conventions-base`.
 2. Add `fingerprint=` to the release bot's tag annotation (3.3) and to the migration baseline tag.
 3. Choose the CI use (3.4): the guard, the report, or both.
-4. Re-add the evidence rows (section 4) to ADR-0001 Appendix B after re-running them.
+4. Re-add the evidence rows (section 4) to the verification log in the implementation guide (§11) after re-running them.
 
 ## 7. Questions for the review
 
