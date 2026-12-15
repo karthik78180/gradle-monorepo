@@ -3,4 +3,4 @@ plugins {
     id("com.company.jvm-v2")   // existing jvm-v2 platform plugin (compilation, static analysis, publishing)
 }
 
-configurePlatformVersion(PlatformVersion.V2)
+configureFunction(PlatformVersion.V2)

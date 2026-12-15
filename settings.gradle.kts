@@ -30,7 +30,7 @@ rootProject.name = "orders-domain-monorepo"
 
 // ---------------------------------------------------------------------------
 // shared/ is ONE included build holding all of the domain's shared libraries (section 5).
-// Functions depend on them by coordinates, e.g. implementation("monorepo.shared:common-lib");
+// Functions depend on them by coordinates, e.g. implementation("monorepo.shared.common:common-lib");
 // Gradle substitutes the included project. Shared libraries are never published.
 // ---------------------------------------------------------------------------
 includeBuild("shared")
